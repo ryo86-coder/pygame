@@ -1,4 +1,4 @@
-# PC 版 (Windows / Mac) をビルドして Releases に置く。
+# PC 版 (Windows) をビルドして Releases に置く。
 # Actions タブの「Release PC」→「Run workflow」で実行
 name: Release PC
 on:
@@ -12,8 +12,6 @@ jobs:
         include:
           - os: windows-latest
             name: DrivingSimulator-Windows
-          - os: macos-latest
-            name: DrivingSimulator-Mac
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
