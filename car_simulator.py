@@ -7338,6 +7338,9 @@ class EngineSound:
         self.squeal_channel = None
         self.engine_key = None
         self.eng = None
+        if sys.platform == "emscripten":
+            # ブラウザ版: 音の合成がスマホでは重すぎて起動が数分止まるので、いったん音なしで動かす
+            return
         try:
             pygame.mixer.pre_init(self.SAMPLE_RATE, -16, 1, 512)
             pygame.mixer.init()

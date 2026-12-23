@@ -15,12 +15,9 @@ python car_simulator.py
 - 左下のハンドル: 指で左右 180° まで回す (離すと戻る)
 - ▲▼ シフト、SIDE サイドブレーキ、RESET、VIEW
 
-作り方:
-```
-pip install pygbag
-mkdir -p web/carsim && cp car_simulator.py web/carsim/main.py && cp bgm_euro_v1.wav web/carsim/
-cd web && pygbag carsim        # http://localhost:8000 で確認、build/web をアップロードして公開
-```
-PC でタッチ操作を試す: `CARSIM_MOBILE=1 python car_simulator.py` (マウスで操作)
+遊ぶ: GitHub Pages で公開した URL (https://ryo86-coder.github.io/pygame/) をスマホのブラウザで開き、画面をタップ。
+最初の読み込みに 1 分ほどかかります。今はまだ音なしです。
 
-※ ブラウザ版はまだ開発中です (起動前に止まることがあります)。
+作り直し (car_simulator.py を変えたら): `sh web/build.sh` → docs/ が更新される → コミットして push
+
+PC でタッチ操作を試す: `CARSIM_MOBILE=1 python car_simulator.py` (マウスで操作)
