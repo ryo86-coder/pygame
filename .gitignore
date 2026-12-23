@@ -1,0 +1,11 @@
+__pycache__/
+sound_cache/
+build/
+*.mp4
+.env
+# ゲームが自動で作る記録・設定
+best_times.json
+car_tuning.json
+ghost_*.json
+custom_*.json
+custom_reset_*.txt
