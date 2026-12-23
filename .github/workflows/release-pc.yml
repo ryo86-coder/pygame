@@ -1,0 +1,47 @@
+# PC 版 (Windows / Mac) をビルドして Releases に置く。
+# Actions タブの「Release PC」→「Run workflow」で実行
+name: Release PC
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            name: DrivingSimulator-Windows
+          - os: macos-latest
+            name: DrivingSimulator-Mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pygame-ce numpy pyinstaller
+      - run: pyinstaller --noconfirm --windowed --name DrivingSimulator car_simulator.py
+      - name: Zip
+        shell: bash
+        run: |
+          cp bgm_euro_v1.wav README.md dist/DrivingSimulator*/ 2>/dev/null || true
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a ../${{ matrix.name }}.zip DrivingSimulator; else cp ../bgm_euro_v1.wav DrivingSimulator.app/Contents/MacOS/; zip -qry ../${{ matrix.name }}.zip DrivingSimulator.app; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}.zip
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Driving Simulator v${{ github.run_number }}
+          body: "PC 版。zip を展開して DrivingSimulator (.exe / .app) を起動。スマホ版: https://ryo86-coder.github.io/pygame/"
+          files: "*.zip"
