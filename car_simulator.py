@@ -7324,9 +7324,10 @@ class EngineSound:
         self.enabled = False
         # 作った音はファイルに取っておく (2 回目からは車を選んだ瞬間に鳴る。1 台目は数秒かかる)
         self._bundle, self._bundle_dirty, self._bundle_path = {}, False, None
-        for nm in ("_make_engine_loop", "_make_induction", "_make_whistle", "_make_gear_whine",
-                   "_make_cvt_whine", "_make_sc_whine"):
-            setattr(self, nm, self._cached_maker(nm, getattr(self, nm)))
+        # 音を作る関数はすべて結果をファイルに取っておく (ブラウザ版は PC で作った音を同梱して読むだけ)
+        for nm in dir(type(self)):
+            if nm.startswith("_make_") and callable(getattr(self, nm)):
+                setattr(self, nm, self._cached_maker(nm, getattr(self, nm)))
         self.on_load = []      # アクセルを踏んでいるときの音 (回転数ごと)
         self.off_load = []     # アクセルを抜いているときの音
         self.whistle = []      # ターボの回る音 (高さごと)
@@ -7338,9 +7339,6 @@ class EngineSound:
         self.squeal_channel = None
         self.engine_key = None
         self.eng = None
-        if sys.platform == "emscripten":
-            # ブラウザ版: 音の合成がスマホでは重すぎて起動が数分止まるので、いったん音なしで動かす
-            return
         try:
             pygame.mixer.pre_init(self.SAMPLE_RATE, -16, 1, 512)
             pygame.mixer.init()
@@ -7352,6 +7350,7 @@ class EngineSound:
             return
         # numpy が無いときは計算が重いので、回転数の刻みを粗くする
         self.rpm_step = 50 if np is not None else 250
+        self._bundle_open(("common",), {})     # 車に関係ない音 (タイヤ・効果音など) のまとめファイル
 
         self.squeal = self._load_or_make("tire_squeal.wav", self._make_squeal)
         # 鳴き方の段階: 限界の入口は高く細い「キュッ・キュキュッ」(途切れ途切れ)、
@@ -7441,7 +7440,7 @@ class EngineSound:
             if arr is not None:
                 return pygame.sndarray.make_sound(np.ascontiguousarray(arr))
             snd = fn(*args[:len(args) - len(kw)], **kw)
-            if np is not None:
+            if np is not None and isinstance(snd, pygame.mixer.Sound):
                 self._bundle[key] = pygame.sndarray.array(snd).copy()
                 self._bundle_dirty = True
             return snd
@@ -7449,6 +7448,7 @@ class EngineSound:
 
     def _bundle_open(self, signature, eng):
         """この車の音のまとめファイルを読む (無ければ空から)"""
+        self._bundle_save()     # 前のまとめ (共通の音など) を先に保存
         self._bundle, self._bundle_dirty, self._bundle_path = {}, False, None
         if np is None:
             return
@@ -7460,6 +7460,8 @@ class EngineSound:
                 self._bundle = {k: z[k] for k in z.files}
         except Exception:
             self._bundle = {}
+        if MOBILE:
+            print("[carsim] sound", pygame.mixer.get_init(), os.path.basename(self._bundle_path), len(self._bundle))
 
     def _bundle_save(self):
         if not (self._bundle_dirty and self._bundle_path):

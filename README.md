@@ -16,7 +16,7 @@ python car_simulator.py
 - ▲▼ シフト、SIDE サイドブレーキ、RESET、VIEW
 
 遊ぶ: GitHub Pages で公開した URL (https://ryo86-coder.github.io/pygame/) をスマホのブラウザで開き、画面をタップ。
-最初の読み込みに 1 分ほどかかります。今はまだ音なしです。
+最初の読み込みに 1 分ほどかかります。音は PC で作ったものを同梱しています。
 
 作り直し (car_simulator.py を変えたら): `sh web/build.sh` → docs/ が更新される → コミットして push
 
