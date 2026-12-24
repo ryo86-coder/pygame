@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-24b";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-24c";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -140,7 +140,7 @@ const SHIFT_T = { AT: 0.35, MT: 0.30, DCT: 0.07 };
 function pdown(e) {
   e.preventDefault();
   const p = { x: e.clientX * DPR, y: e.clientY * DPR };
-  if (!started) { if (audio.ctx && audio.ctx.state !== "running") audio.ctx.resume(); menuTap(p); return; }
+  if (!started) { if (audio.ctx && audio.ctx.state !== "running") audio.ctx.resume(); menuDrag = { id: e.pointerId, y: p.y, s: menuScroll, moved: false, p }; return; }
   if (audio.ctx && audio.ctx.state !== "running") audio.ctx.resume();
   const L = layout();
   pts.set(e.pointerId, p);
@@ -161,6 +161,7 @@ function pdown(e) {
   }
 }
 function pmove(e) {
+  if (!started && menuDrag && e.pointerId === menuDrag.id) { const y = e.clientY * DPR; if (Math.abs(y - menuDrag.y) > 12 * DPR) menuDrag.moved = true; if (menuDrag.moved) menuScroll = menuDrag.s - (y - menuDrag.y); e.preventDefault(); return; }
   if (!pts.has(e.pointerId)) return;
   e.preventDefault();
   const p = { x: e.clientX * DPR, y: e.clientY * DPR }, L = layout();
@@ -177,6 +178,7 @@ function pmove(e) {
   }
 }
 function pup(e) {
+  if (!started && menuDrag && e.pointerId === menuDrag.id) { const d = menuDrag; if (!d.moved) menuTap(d.p); menuDrag = null; return; }
   pts.delete(e.pointerId);
   if (e.pointerId === bars.thr) { bars.thr = null; input.thr = 0; }
   if (e.pointerId === bars.brk) { bars.brk = null; input.brk = 0; }
@@ -906,15 +908,32 @@ function card(r, title, sub, sub2, sel) {
   g.fillText(sub, r.x + r.w / 2, r.y + r.h * 0.62);
   if (sub2) { g.fillStyle = "#ccc"; g.fillText(sub2, r.x + r.w / 2, r.y + r.h * 0.83); }
 }
+// ===== メニュー: 左にタブと縦スクロールの一覧、右にプレビューと大きな決定ボタン =====
+const FILT = { course: ["全部", "サーキット", "峠", "高速"], car: ["全部", "FF", "FR", "MR", "4WD"] };
+const STYLE_JP = { circuit: "サーキット", touge: "峠", highway: "高速" };
+let menuFilt = { course: 0, car: 0 }, menuScroll = 0, menuDrag = null, menuSel = { course: null, car: null };
+const carName = c => c.name.replace(/\s{2,}.*/, "");
+function menuList() {
+  const f = FILT[menu][menuFilt[menu]];
+  if (menu === "course") return DATA.courses.filter(c => f === "全部" || STYLE_JP[c.style] === f);
+  return DATA.cars.filter(c => f === "全部" || c.drive === f);
+}
+function shapeOf(c) {   // コースの形 (曲率から)
+  if (c._shape) return c._shape;
+  let x = 0, y = 0, a = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0; const P = [];
+  for (let i = 0; i < c.curv.length; i += 2) { P.push([x, y]); for (let k = 0; k < 2; k++) { a += (c.curv[i + k] || 0) * c.seg; x += Math.sin(a) * c.seg; y -= Math.cos(a) * c.seg; }
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return (c._shape = { P, x0, y0, x1, y1 });
+}
 function menuScreen() {
   g.fillStyle = "#0d1b2a"; g.fillRect(0, 0, W, H);
-  const u = Math.min(W, H * 2) / 100, x0 = SA.l + u * 3, x1 = W - SA.r - u * 3, y0 = SA.t + u * 3;
+  const u = Math.min(W, H * 2) / 100, x0 = SA.l + u * 3, x1 = W - SA.r - u * 3, y0 = SA.t + u * 2.5, yb = H - SA.b - u * 2.5;
   g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff";
   menuRects = [];
   if (menu === "title") {
     g.font = `bold ${Math.round(u * 5)}px sans-serif`; g.fillText("DRIVING SIMULATOR", W / 2, H * 0.3);
     g.font = `${Math.round(u * 2.4)}px sans-serif`; g.fillStyle = "#9cc";
-    g.fillText("15 COURSES  ・  45 CARS", W / 2, H * 0.42);
+    g.fillText(DATA ? DATA.courses.length + " COURSES  ・  " + DATA.cars.length + " CARS" : "", W / 2, H * 0.42);
     g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
     g.fillText(loadErr ? "読み込みエラー: " + loadErr : DATA ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.62);
     g.font = `${Math.round(u * 2)}px sans-serif`; g.fillStyle = "#aaa";
@@ -922,48 +941,98 @@ function menuScreen() {
     g.fillStyle = "#667"; g.fillText("ver " + VER, W / 2, H * 0.9);
     return;
   }
-  g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
-  g.fillText(menu === "course" ? "コースを選ぶ" : "車を選ぶ (" + T.name + ")", W / 2, y0 + u * 2.5);
-  const back = { x: x0, y: y0, w: u * 12, h: u * 5, act: "back" };
-  if (menu === "car") {
-    btn(back, "◀ 戻る"); menuRects.push(back);
-    const tr = { x: x1 - u * 20, y: y0, w: u * 20, h: u * 5, act: "trans" };
-    btn(tr, "ミッション: " + TRANS, true); menuRects.push(tr);
-  }
-  const top = y0 + u * 7, bh = H - SA.b - u * 3 - top;
-  const cols = 6, rows = menu === "car" ? 3 : 2, per = cols * rows, gap = u * 1.5, w = (x1 - x0 - gap * (cols - 1)) / cols, h = (bh - gap - u * 6) / rows;
-  const list = menu === "course" ? DATA.courses : DATA.cars, pages = Math.ceil(list.length / per);
-  menuPage = clamp(menuPage, 0, pages - 1);
-  list.slice(menuPage * per, menuPage * per + per).forEach((c, j) => {
-    const r = { x: x0 + (j % cols) * (w + gap), y: top + Math.floor(j / cols) * (h + gap), w, h, act: menu, c };
-    if (menu === "course") card(r, c.name, (c.curv.length * c.seg / 1000).toFixed(1) + " km", { circuit: "サーキット", touge: "峠", highway: "高速" }[c.style] || "", T === c);
-    else {
-      const nm = c.name.replace(/\s{2,}.*/, "").replace(/^(TOYOTA|HONDA|NISSAN|MAZDA|PORSCHE|SUBARU|LAMBORGHINI|CHEVROLET|RENAULT|MITSUBISHI|FERRARI|BMW|FORD|AUDI|LANCIA|SUZUKI|McLAREN|MERCEDES-AMG|MERCEDES-BENZ) /, "");
-      card(r, nm, maxPS(c) + " PS  " + c.mass + " kg", c.drive + "  " + c.gears.length + "速", CAR === c);
-    }
-    menuRects.push(r);
+  const isC = menu === "course";
+  // 上の段: 戻る / 見出し / 絞り込みタブ
+  if (!isC) { const bk = { x: x0, y: y0, w: u * 11, h: u * 5, act: "back" }; btn(bk, "◀ コース"); menuRects.push(bk); }
+  g.textAlign = "left"; g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 3.2)}px sans-serif`;
+  g.fillText(isC ? "コース" : "車", x0 + (isC ? 0 : u * 13), y0 + u * 2.5);
+  const tabs = FILT[menu], tw = u * 9.5, tx = x0 + u * (isC ? 12 : 22);
+  tabs.forEach((t, i) => { const r = { x: tx + i * (tw + u), y: y0, w: tw, h: u * 5, act: "filt", i }; btn(r, t, menuFilt[menu] === i); menuRects.push(r); });
+  // 左: 一覧 (指で上下にスクロール)
+  const list = menuList(), lx = x0, lw = (x1 - x0) * 0.5, ly = y0 + u * 7, lh = yb - ly, rh = u * 7.2;
+  const maxS = Math.max(0, list.length * rh - lh); menuScroll = clamp(menuScroll, 0, maxS);
+  let sel = menuSel[menu]; if (!list.includes(sel)) sel = menuSel[menu] = (isC ? (list.includes(T) ? T : list[0]) : (list.includes(CAR) ? CAR : list[0]));
+  g.save(); g.beginPath(); g.rect(lx, ly, lw, lh); g.clip();
+  list.forEach((c, i) => {
+    const y = ly + i * rh - menuScroll; if (y + rh < ly || y > ly + lh) return;
+    const r = { x: lx, y: y + u * 0.4, w: lw - u * 1.5, h: rh - u * 0.8, act: "pick", c };
+    g.fillStyle = c === sel ? "#2c5d8a" : "#1b2c40"; g.beginPath(); g.roundRect ? g.roundRect(r.x, r.y, r.w, r.h, 8 * DPR) : g.rect(r.x, r.y, r.w, r.h); g.fill();
+    if (c === sel) { g.strokeStyle = "#9fd0ff"; g.lineWidth = 2 * DPR; g.stroke(); }
+    g.textAlign = "left"; g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 2.5)}px sans-serif`;
+    if (!isC) { g.fillStyle = (LOOK[c.key] || {}).col || "#bbb"; g.fillRect(r.x + u, r.y + r.h * 0.25, u * 1.2, r.h * 0.5); g.fillStyle = "#fff"; }
+    const nm = isC ? c.name : carName(c); let fs = u * 2.5;
+    while (g.measureText(nm).width > r.w * 0.62 && fs > u * 1.4) { fs *= 0.92; g.font = `bold ${Math.round(fs)}px sans-serif`; }
+    g.fillText(nm, r.x + u * (isC ? 1.5 : 3.2), r.y + r.h / 2);
+    g.textAlign = "right"; g.fillStyle = "#9cd"; g.font = `${Math.round(u * 2)}px sans-serif`;
+    g.fillText(isC ? (c.curv.length * c.seg / 1000).toFixed(1) + "km " + (STYLE_JP[c.style] || "") : c.drive + " " + maxPS(c) + "PS", r.x + r.w - u, r.y + r.h / 2);
+    if (r.y >= ly - 1 && r.y + r.h <= ly + lh + 1 || true) menuRects.push(r);
   });
-  if (pages > 1) {   // ページ送り
-    const py = top + rows * (h + gap) + u * 0.5;
-    const pv = { x: x0, y: py, w: u * 12, h: u * 5, act: "prev" }, nx = { x: x1 - u * 12, y: py, w: u * 12, h: u * 5, act: "next" };
-    btn(pv, "◀ 前"); btn(nx, "次 ▶"); menuRects.push(pv, nx);
-    g.fillStyle = "#ccc"; g.textAlign = "center"; g.font = `${Math.round(u * 2.4)}px sans-serif`;
-    g.fillText((menuPage + 1) + " / " + pages, W / 2, py + u * 2.5);
+  g.restore();
+  if (maxS > 0) { const bhh = lh * lh / (list.length * rh); g.fillStyle = "#4a6a8a"; g.fillRect(lx + lw - u * 0.8, ly + (lh - bhh) * menuScroll / maxS, u * 0.5, bhh); }
+  menuRects.forEach(r => { if (r.act === "pick") { r.clipY0 = ly; r.clipY1 = ly + lh; } });
+  // 右: プレビュー
+  const px = lx + lw + u * 1.5, pw = x1 - px, py = ly, ph = lh - u * 8;
+  g.fillStyle = "#13233a"; g.fillRect(px, py, pw, ph);
+  if (sel) {
+    g.textAlign = "center"; g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 2.8)}px sans-serif`;
+    let nm = isC ? sel.name : sel.name, fs = u * 2.8;
+    while (g.measureText(nm).width > pw * 0.94 && fs > u * 1.4) { fs *= 0.92; g.font = `bold ${Math.round(fs)}px sans-serif`; }
+    g.fillText(nm, px + pw / 2, py + u * 3);
+    if (isC) {
+      const sh = shapeOf(sel), bx = px + u * 2, by = py + u * 6, bw = pw - u * 4, bhh = ph - u * 12;
+      const sc = Math.min(bw / (sh.x1 - sh.x0 || 1), bhh / (sh.y1 - sh.y0 || 1));
+      const ox = bx + (bw - (sh.x1 - sh.x0) * sc) / 2, oy = by + (bhh - (sh.y1 - sh.y0) * sc) / 2;
+      g.strokeStyle = "#e8eef5"; g.lineWidth = 3 * DPR; g.lineJoin = "round"; g.beginPath();
+      sh.P.forEach(([X, Y], i) => { const a = ox + (X - sh.x0) * sc, b2 = oy + (Y - sh.y0) * sc; i ? g.lineTo(a, b2) : g.moveTo(a, b2); }); g.stroke();
+      g.fillStyle = "#f44"; g.beginPath(); g.arc(ox - sh.x0 * sc, oy - sh.y0 * sc, u * 0.9, 0, 7); g.fill();
+      const hs = sel.h || [0], hmin = Math.min(...hs), hmax = Math.max(...hs);
+      g.fillStyle = "#9cd"; g.font = `${Math.round(u * 2.2)}px sans-serif`;
+      g.fillText((sel.curv.length * sel.seg / 1000).toFixed(1) + " km  ・  " + (STYLE_JP[sel.style] || "") + "  ・  高低差 " + Math.round(hmax - hmin) + " m", px + pw / 2, py + ph - u * 3);
+    } else {
+      const lk = LOOK[sel.key] || look(), cx = px + pw / 2, cy = py + ph * 0.47, cw = pw * 0.32 * lk.w / 1.8, ch = cw * lk.h / lk.w * 0.9;
+      g.fillStyle = "rgba(0,0,0,0.4)"; g.beginPath(); g.ellipse(cx, cy + ch * 0.5, cw * 0.62, ch * 0.08, 0, 0, 7); g.fill();
+      g.fillStyle = "#111"; g.fillRect(cx - cw * 0.49, cy + ch * 0.2, cw * 0.2, ch * 0.3); g.fillRect(cx + cw * 0.29, cy + ch * 0.2, cw * 0.2, ch * 0.3);
+      g.fillStyle = lk.col; g.beginPath(); g.roundRect ? g.roundRect(cx - cw / 2, cy - ch * 0.05, cw, ch * 0.5, ch * 0.08) : g.rect(cx - cw / 2, cy - ch * 0.05, cw, ch * 0.5); g.fill();
+      g.beginPath(); g.moveTo(cx - cw * 0.4, cy); g.lineTo(cx - cw * 0.3, cy - ch * 0.45); g.lineTo(cx + cw * 0.3, cy - ch * 0.45); g.lineTo(cx + cw * 0.4, cy); g.fill();
+      g.fillStyle = "#223"; g.beginPath(); g.moveTo(cx - cw * 0.33, cy - ch * 0.03); g.lineTo(cx - cw * 0.26, cy - ch * 0.38); g.lineTo(cx + cw * 0.26, cy - ch * 0.38); g.lineTo(cx + cw * 0.33, cy - ch * 0.03); g.fill();
+      g.fillStyle = "#e22"; g.fillRect(cx - cw * 0.46, cy + ch * 0.06, cw * 0.18, ch * 0.08); g.fillRect(cx + cw * 0.28, cy + ch * 0.06, cw * 0.18, ch * 0.08);
+      if (lk.wing === "big") { g.fillStyle = "#222"; g.fillRect(cx - cw * 0.46, cy - ch * 0.12, cw * 0.92, ch * 0.06); }
+      // 数値バー
+      const ps = maxPS(sel), pt = ps / sel.mass * 1000, rows2 = [["馬力", ps + " PS", ps / 800], ["重さ", sel.mass + " kg", sel.mass / 2000], ["パワー比", Math.round(pt) + " PS/t", pt / 500]];
+      g.textAlign = "left"; g.font = `${Math.round(u * 2)}px sans-serif`;
+      rows2.forEach(([k, v, f], i) => { const yy = py + ph * 0.72 + i * u * 3; g.fillStyle = "#ccc"; g.fillText(k, px + u * 2, yy);
+        g.fillStyle = "#2a3c55"; g.fillRect(px + pw * 0.34, yy - u * 0.7, pw * 0.4, u * 1.4); g.fillStyle = "#6cf"; g.fillRect(px + pw * 0.34, yy - u * 0.7, pw * 0.4 * clamp(f, 0.03, 1), u * 1.4);
+        g.fillStyle = "#fff"; g.fillText(v, px + pw * 0.77, yy); });
+      g.textAlign = "center"; g.fillStyle = "#9cd"; g.fillText(sel.drive + "  ・  " + sel.gears.length + "速" + (sel.turbo ? "  ・  ターボ" : ""), px + pw / 2, py + u * 6);
+    }
+  }
+  // 下: 大きなボタン
+  const by2 = yb - u * 6.5;
+  if (isC) { const go = { x: px, y: by2, w: pw, h: u * 6.5, act: "go" }; g.fillStyle = "#3aa65a"; g.fillRect(go.x, go.y, go.w, go.h); btn(go, "このコースで ▶"); menuRects.push(go); }
+  else {
+    const tr = { x: px, y: by2, w: pw * 0.38, h: u * 6.5, act: "trans" }; btn(tr, TRANS); menuRects.push(tr);
+    const go = { x: px + pw * 0.41, y: by2, w: pw * 0.59, h: u * 6.5, act: "go" }; g.fillStyle = "#3aa65a"; g.fillRect(go.x, go.y, go.w, go.h); btn(go, "走る ▶"); menuRects.push(go);
   }
 }
 function menuTap(p) {
-  if (menu === "title") { if (!DATA) return; if (!audio.ctx) initAudio().catch(() => {}); menu = "course"; return; }
-  for (const r of menuRects) if (inRect(p, r)) {
-    if (r.act === "back") { menu = "course"; menuPage = 0; }
-    else if (r.act === "prev") menuPage--;
-    else if (r.act === "next") menuPage++;
+  if (menu === "title") { if (!DATA) return; if (!audio.ctx) initAudio().catch(() => {}); menu = "course"; menuScroll = 0; return; }
+  for (const r of menuRects) if (inRect(p, r) && (r.act !== "pick" || (p.y >= r.clipY0 && p.y <= r.clipY1))) {
+    if (r.act === "back") { menu = "course"; menuScroll = 0; }
+    else if (r.act === "filt") { menuFilt[menu] = r.i; menuScroll = 0; }
     else if (r.act === "trans") TRANS = TRANS === "AT" ? "MT" : TRANS === "MT" ? "DCT" : "AT";
-    else if (r.act === "course") { setCourse(r.c); menu = "car"; menuPage = 0; }
-    else if (r.act === "car") { CAR = r.c; CAR.L = CAR.L || 2.5; CAR.r = CAR.r || 0.32; loadCarSound(CAR); resetCar(0); started = true; menu = null; }
+    else if (r.act === "pick") { if (menuSel[menu] === r.c && !menuDrag?.moved) { menuSel[menu] = r.c; menuTap({ x: -1, y: -1, go: true }); } else menuSel[menu] = r.c; }
+    else if (r.act === "go") goMenu();
     return;
   }
+  if (p.go) goMenu();
+}
+function goMenu() {
+  const sel = menuSel[menu]; if (!sel) return;
+  if (menu === "course") { setCourse(sel); menu = "car"; menuScroll = 0; }
+  else { CAR = sel; CAR.L = CAR.L || 2.5; CAR.r = CAR.r || 0.32; loadCarSound(CAR); resetCar(0); started = true; menu = null; }
 }
 function start() { if (!started && menu === "title" && DATA) menuTap({ x: 0, y: 0 }); }
+cv.addEventListener("wheel", e => { if (!started) { menuScroll += e.deltaY * DPR; e.preventDefault(); } }, { passive: false });
 let last = performance.now(), acc = 0;
 function frame(now) {
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
