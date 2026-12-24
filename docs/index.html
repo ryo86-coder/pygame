@@ -235,12 +235,16 @@ async function initAudio() {
   audio.squeal = mk("bandpass", 1050, 9);
   // PC 版の効果音 (ターボ・シフト・アフターファイア・スキール)
   audio.fx = {};
-  const fxNames = ["blowoff", "flutter", "wastegate", "pop", "backfire", "mt_gate", "dct_brap", "at_shift", "squeal", "induction"];
+  const fxNames = ["blowoff", "flutter", "wastegate", "pop", "backfire", "mt_gate", "dct_brap", "at_shift", "induction",
+                   "squeal_hi", "squeal_lo", "drift", "skid", "chirp", "brake", "brake_squeak", "abs", "road_noise", "bump"];
   const WH = [1600, 2400, 3200, 4000, 4800, 5600, 6400]; audio.whistle = [];
   Promise.all(fxNames.map(async n => { audio.fx[n] = await audio.load(n); })).then(() => {
     const loopOf = (buf, vol) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const gn = ctx.createGain(); gn.gain.value = 0; s.connect(gn); gn.connect(audio.master); s.start(0); return { s, gn }; };
-    audio.sq = loopOf(audio.fx.squeal); audio.ind = loopOf(audio.fx.induction);
-    audio.squeal.gn.disconnect();
+    audio.ind = loopOf(audio.fx.induction);
+    // タイヤ: 限界の入口は高い「キュッ」、滑るほど低く太い「ギャー」、横を向けば「ズザー」(ドリフト)
+    audio.tire = {};
+    for (const n of ["squeal_hi", "squeal_lo", "drift", "skid", "brake", "brake_squeak", "abs", "road_noise"]) audio.tire[n] = loopOf(audio.fx[n]);
+    audio.squeal.gn.disconnect(); audio.road.gn.disconnect();
   }).catch(() => {});
   Promise.all(WH.map(async (f, i) => {
     const buf = await audio.load("whistle_" + f);
@@ -307,7 +311,30 @@ function updateAudio(dt) {
   // アフターファイア: 高回転でアクセルを抜いたとき、ときどき「パン」
   if (car.popT > 0) car.popT -= dt;
   if (input.thr < 0.05 && car.rpm > CAR.redline * 0.7 && !(car.popT > 0) && Math.random() < dt * 3) { playFx(Math.random() < 0.3 ? "backfire" : "pop", 0.35); car.popT = 0.25; }
-  if (audio.sq) audio.sq.gn.gain.setTargetAtTime(clamp((car.slip - 0.75) * 1.2, 0, 0.5) * clamp(v / 8, 0, 1), t, 0.05);
+  if (audio.tire) {
+    const T_ = audio.tire, sp = clamp(v / 8, 0, 1), u = car.slip || 0;
+    const beta = Math.abs(Math.atan2(car.vy || 0, Math.max(Math.abs(car.v), 1)));
+    const chop = 0.55 + 0.45 * Math.sin(t * 31 + Math.sin(t * 7) * 3);     // 入口は途切れ途切れ
+    const hi = clamp((u - 0.7) / 0.3, 0, 1) * (1 - clamp((u - 1.15) / 0.5, 0, 1)) * chop;
+    const lo = clamp((u - 1.0) / 0.6, 0, 1);
+    const off = Math.abs(car.x) > ROAD_HALF + CURB;
+    const tg = off ? 0.15 : 1;   // 芝・砂利の上では鳴かない
+    T_.squeal_hi.gn.gain.setTargetAtTime(0.38 * hi * sp * tg, t, 0.03);
+    T_.squeal_lo.gn.gain.setTargetAtTime(0.42 * lo * sp * tg, t, 0.06);
+    T_.drift.gn.gain.setTargetAtTime(0.4 * clamp((beta - 0.1) * 4, 0, 1) * sp * tg, t, 0.08);
+    T_.skid.gn.gain.setTargetAtTime(0.4 * clamp((beta - 0.45) * 3 + (car.rslip > 0.3 && input.brk > 0.5 ? 0.6 : 0), 0, 1) * sp * tg, t, 0.06);
+    T_.abs.gn.gain.setTargetAtTime(car.abs ? 0.35 : 0, t, 0.03);
+    T_.brake.gn.gain.setTargetAtTime(0.18 * input.brk * clamp(v / 25, 0, 1), t, 0.05);
+    T_.brake_squeak.gn.gain.setTargetAtTime(input.brk > 0.2 && v > 0.5 && v < 6 ? 0.12 : 0, t, 0.08);
+    T_.road_noise.gn.gain.setTargetAtTime((off ? 0.5 : 0.22) * clamp(v / 40, 0, 1.2), t, 0.1);
+    T_.road_noise.s.playbackRate.setTargetAtTime(off ? 0.7 : 0.8 + clamp(v / 60, 0, 0.5), t, 0.1);
+    // 滑り出しの「キュッ」・縁石の「ゴトッ」
+    if (u > 0.85 && (car.prevU || 0) <= 0.85 && !(car.chirpT > 0) && v > 6 && !off) { playFx("chirp", 0.35); car.chirpT = 0.5; }
+    car.prevU = u; if (car.chirpT > 0) car.chirpT -= dt;
+    const edge = Math.abs(car.x) > ROAD_HALF - 0.2 && Math.abs(car.x) < ROAD_HALF + CURB;
+    if (edge && !car.onCurb && v > 5) playFx("bump", 0.45);
+    car.onCurb = edge;
+  }
   audio.wind.gn.gain.setTargetAtTime(clamp(v / 70, 0, 1) ** 2 * 0.35, t, 0.1);
   audio.road.gn.gain.setTargetAtTime(clamp(v / 50, 0, 1) * (Math.abs(car.x) > ROAD_HALF ? 0.6 : 0.12), t, 0.1);
 }
@@ -388,6 +415,12 @@ function physics(dt) {
   let Fxf = Fdrive * (1 - rearShare) - ((Fb * 0.65 + Feb * (1 - rearShare)) * (av > 0.3 ? sgn : 0));
   let Fxr = Fdrive * rearShare - ((Fb * 0.35 + Feb * rearShare) * (av > 0.3 ? sgn : 0));
   const capF = muF * Fzf, capR = muR * Fzr;
+  // ABS: ブレーキでタイヤがロックしそうになったら力を抜く (ガガガ)
+  car.abs = false;
+  if (Fb > 0 && av > 3) {
+    if (-Fxf > capF) { Fxf = -capF * 0.97; car.abs = true; }
+    if (-Fxr > capR) { Fxr = -capR * 0.97; car.abs = true; }
+  }
   car.fslip = Math.max(0, Math.abs(Fxf) / capF - 1); car.rslip = Math.max(0, Math.abs(Fxr) / capR - 1);
   Fxf = clamp(Fxf, -capF, capF) * (car.fslip > 0 ? 0.85 : 1);    // 限界を超えると空転 / ロックで少し落ちる
   Fxr = clamp(Fxr, -capR, capR) * (car.rslip > 0 ? 0.85 : 1);
