@@ -473,7 +473,9 @@ function physics(dt) {
     const rel = clamp(av * dt / 0.4, 0, 1);
     car.fyf = (car.fyf || 0) + (tf - (car.fyf || 0)) * rel; car.fyr = (car.fyr || 0) + (tr - (car.fyr || 0)) * rel;
     Fyf = car.fyf; Fyr = car.fyr;
-    ax = (Fxf * Math.cos(delta) - Fyf * Math.sin(delta) + Fxr - drag - roll) / m - G * slope + vy * r;
+    // エンジン・ホイールなど回る部品の慣性: 低いギアほど加速に余計な力がいる
+    const mEff = m * (1.05 + 0.0045 * (ratio * ratio) / 4);
+    ax = (Fxf * Math.cos(delta) - Fyf * Math.sin(delta) + Fxr - drag - roll) / mEff - G * slope + vy * r;
     ay = (Fyf * Math.cos(delta) + Fxf * Math.sin(delta) + Fyr) / m;
     vydot = ay - vx * r;
     rdot = (a * (Fyf * Math.cos(delta) + Fxf * Math.sin(delta)) - b * Fyr) / Iz;
@@ -486,7 +488,7 @@ function physics(dt) {
     car.slip = Math.max(car.uF, car.uR);
     car.tload = Math.max(AF.outer, AR.outer) / Fz0;
   } else {   // 低速: 滑りは無い
-    ax = (Fxf + Fxr - drag - roll) / m - G * slope;
+    ax = (Fxf + Fxr - drag - roll) / (m * (1.05 + 0.0045 * (ratio * ratio) / 4)) - G * slope;
     if (brk > 0.05 && thr < 0.05 && av < 0.5) { ax = 0; car.v = 0; }
     r = 0; car.yaw = vx * Math.tan(delta) / L; ay = vx * car.yaw; vydot = -vy * 10; rdot = 0; car.slip = 0; car.uF = car.uR = 0; car.tload = 1;
     car.fyf = car.fyr = 0;
@@ -711,6 +713,28 @@ const LOOK = {
   gdb:    { col: "#2a4fa8", shape: "sedan", wing: "big",   tail: "round", pipes: 4, w: 1.74, h: 1.43 },
   dc2:    { col: "#f4f1e6", shape: "coupe", wing: "small", tail: "bar",   pipes: 1, w: 1.70, h: 1.32 },
   f458:   { col: "#d40000", shape: "super", wing: "duck",  tail: "round", pipes: 3, w: 1.94, h: 1.20 },
+  nc:     { col: "#b0182a", shape: "coupe", wing: "none",  tail: "round", pipes: 2, w: 1.72, h: 1.25 },
+  s13:    { col: "#d9dde0", shape: "coupe", wing: "small", tail: "bar",   pipes: 1, w: 1.69, h: 1.29 },
+  z32:    { col: "#8a1020", shape: "coupe", wing: "duck",  tail: "full",  pipes: 2, w: 1.79, h: 1.25 },
+  z34:    { col: "#e8e8e8", shape: "coupe", wing: "duck",  tail: "bar",   pipes: 2, w: 1.85, h: 1.32 },
+  jzx100: { col: "#f0f0ee", shape: "sedan", wing: "small", tail: "bar",   pipes: 2, w: 1.75, h: 1.40 },
+  st205:  { col: "#c8102e", shape: "coupe", wing: "big",   tail: "bar",   pipes: 1, w: 1.75, h: 1.30 },
+  delta:  { col: "#b5121b", shape: "hatch", wing: "small", tail: "bar",   pipes: 1, w: 1.77, h: 1.36 },
+  e30:    { col: "#f2f2f2", shape: "sedan", wing: "small", tail: "bar",   pipes: 1, w: 1.68, h: 1.37 },
+  e46:    { col: "#2b6cb0", shape: "coupe", wing: "duck",  tail: "bar",   pipes: 4, w: 1.78, h: 1.37 },
+  mustang:{ col: "#1a2a5c", shape: "coupe", wing: "duck",  tail: "bar",   pipes: 4, w: 1.92, h: 1.38 },
+  amg_gt: { col: "#7a8288", shape: "mid",   wing: "duck",  tail: "bar",   pipes: 2, w: 1.94, h: 1.29 },
+  r8:     { col: "#e0e0e0", shape: "super", wing: "duck",  tail: "bar",   pipes: 2, w: 1.94, h: 1.24 },
+  mcl720: { col: "#ff6a00", shape: "super", wing: "duck",  tail: "bar",   pipes: 2, w: 1.93, h: 1.20 },
+  f40:    { col: "#d40000", shape: "super", wing: "big",   tail: "round", pipes: 3, w: 1.97, h: 1.12 },
+  countach:{ col: "#f2f2f2", shape: "super", wing: "big",  tail: "bar",   pipes: 4, w: 2.00, h: 1.07 },
+  p930:   { col: "#1c1c1c", shape: "mid",   wing: "big",   tail: "full",  pipes: 1, w: 1.78, h: 1.31 },
+  fk8:    { col: "#f2f2f2", shape: "hatch", wing: "big",   tail: "y",     pipes: 3, w: 1.88, h: 1.43 },
+  dc5:    { col: "#e8d84a", shape: "coupe", wing: "small", tail: "bar",   pipes: 1, w: 1.73, h: 1.39 },
+  ef8:    { col: "#e0e0e0", shape: "hatch", wing: "none",  tail: "bar",   pipes: 1, w: 1.68, h: 1.27 },
+  swift:  { col: "#ffcc00", shape: "hatch", wing: "small", tail: "bar",   pipes: 2, w: 1.74, h: 1.50 },
+  beat:   { col: "#ffd400", shape: "mid",   wing: "none",  tail: "bar",   pipes: 1, w: 1.40, h: 1.18 },
+  cappuccino:{ col: "#c8102e", shape: "coupe", wing: "none", tail: "round", pipes: 1, w: 1.40, h: 1.19 },
 };
 function look() { return LOOK[CAR.key] || { col: "#b8c0c8", shape: "coupe", wing: "none", tail: "bar", pipes: 1, w: 1.75, h: 1.3 }; }
 function shade(hex, k) {   // 色を明るく (k>0) / 暗く (k<0)
@@ -888,7 +912,7 @@ function menuScreen() {
   if (menu === "title") {
     g.font = `bold ${Math.round(u * 5)}px sans-serif`; g.fillText("DRIVING SIMULATOR", W / 2, H * 0.3);
     g.font = `${Math.round(u * 2.4)}px sans-serif`; g.fillStyle = "#9cc";
-    g.fillText("15 COURSES  ・  23 CARS", W / 2, H * 0.42);
+    g.fillText("15 COURSES  ・  45 CARS", W / 2, H * 0.42);
     g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
     g.fillText(loadErr ? "読み込みエラー: " + loadErr : DATA ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.62);
     g.font = `${Math.round(u * 2)}px sans-serif`; g.fillStyle = "#aaa";
@@ -904,14 +928,14 @@ function menuScreen() {
     btn(tr, "ミッション: " + TRANS, true); menuRects.push(tr);
   }
   const top = y0 + u * 7, bh = H - SA.b - u * 3 - top;
-  const cols = 6, rows = 2, per = cols * rows, gap = u * 1.5, w = (x1 - x0 - gap * (cols - 1)) / cols, h = (bh - gap - u * 6) / rows;
+  const cols = 6, rows = menu === "car" ? 3 : 2, per = cols * rows, gap = u * 1.5, w = (x1 - x0 - gap * (cols - 1)) / cols, h = (bh - gap - u * 6) / rows;
   const list = menu === "course" ? DATA.courses : DATA.cars, pages = Math.ceil(list.length / per);
   menuPage = clamp(menuPage, 0, pages - 1);
   list.slice(menuPage * per, menuPage * per + per).forEach((c, j) => {
     const r = { x: x0 + (j % cols) * (w + gap), y: top + Math.floor(j / cols) * (h + gap), w, h, act: menu, c };
     if (menu === "course") card(r, c.name, (c.curv.length * c.seg / 1000).toFixed(1) + " km", { circuit: "サーキット", touge: "峠", highway: "高速" }[c.style] || "", T === c);
     else {
-      const nm = c.name.replace(/\s{2,}.*/, "").replace(/^(TOYOTA|HONDA|NISSAN|MAZDA|PORSCHE|SUBARU|LAMBORGHINI|CHEVROLET|RENAULT|MITSUBISHI|FERRARI) /, "");
+      const nm = c.name.replace(/\s{2,}.*/, "").replace(/^(TOYOTA|HONDA|NISSAN|MAZDA|PORSCHE|SUBARU|LAMBORGHINI|CHEVROLET|RENAULT|MITSUBISHI|FERRARI|BMW|FORD|AUDI|LANCIA|SUZUKI|McLAREN|MERCEDES-AMG|MERCEDES-BENZ) /, "");
       card(r, nm, maxPS(c) + " PS  " + c.mass + " kg", c.drive + "  " + c.gears.length + "速", CAR === c);
     }
     menuRects.push(r);
