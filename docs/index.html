@@ -244,6 +244,9 @@ async function initAudio() {
     // タイヤ: 限界の入口は高い「キュッ」、滑るほど低く太い「ギャー」、横を向けば「ズザー」(ドリフト)
     audio.tire = {};
     for (const n of ["squeal_hi", "squeal_lo", "drift", "skid", "brake", "brake_squeak", "abs", "road_noise"]) audio.tire[n] = loopOf(audio.fx[n]);
+    // スキールは荷重に合わせて高音を削る (鈍い音にする) フィルターを通す
+    audio.tire.lp = ctx.createBiquadFilter(); audio.tire.lp.type = "lowpass"; audio.tire.lp.frequency.value = 5000; audio.tire.lp.connect(audio.master);
+    for (const n of ["squeal_hi", "squeal_lo"]) { audio.tire[n].gn.disconnect(); audio.tire[n].gn.connect(audio.tire.lp); }
     audio.squeal.gn.disconnect(); audio.road.gn.disconnect();
   }).catch(() => {});
   Promise.all(WH.map(async (f, i) => {
@@ -315,12 +318,17 @@ function updateAudio(dt) {
     const T_ = audio.tire, sp = clamp(v / 8, 0, 1), u = car.slip || 0;
     const beta = Math.abs(Math.atan2(car.vy || 0, Math.max(Math.abs(car.v), 1)));
     const chop = 0.55 + 0.45 * Math.sin(t * 31 + Math.sin(t * 7) * 3);     // 入口は途切れ途切れ
-    const hi = clamp((u - 0.7) / 0.3, 0, 1) * (1 - clamp((u - 1.15) / 0.5, 0, 1)) * chop;
-    const lo = clamp((u - 1.0) / 0.6, 0, 1);
+    // 荷重が乗るほど低く鈍い音に (外輪が潰れて接地面が広がる)。軽いときは高く鋭い「キュッ」
+    const ld = clamp(((car.tload || 1) - 1) / 1.2, 0, 1);
+    const hi = clamp((u - 0.75) / 0.3, 0, 1) * (1 - clamp((u - 1.15) / 0.5, 0, 1)) * chop * (1 - 0.6 * ld);
+    const lo = clamp((u - 0.95) / 0.6, 0, 1) * (0.6 + 0.4 * ld) + clamp((u - 0.8) / 0.4, 0, 1) * ld * 0.5;
+    const pitch = 1.12 - 0.3 * ld - (car.uF > car.uR ? 0 : 0.06);   // 後輪が滑るときは少し低め
     const off = Math.abs(car.x) > ROAD_HALF + CURB;
     const tg = off ? 0.15 : 1;   // 芝・砂利の上では鳴かない
     T_.squeal_hi.gn.gain.setTargetAtTime(0.38 * hi * sp * tg, t, 0.03);
-    T_.squeal_lo.gn.gain.setTargetAtTime(0.42 * lo * sp * tg, t, 0.06);
+    T_.squeal_lo.gn.gain.setTargetAtTime(0.42 * Math.min(lo, 1) * sp * tg, t, 0.06);
+    T_.squeal_hi.s.playbackRate.setTargetAtTime(pitch, t, 0.08); T_.squeal_lo.s.playbackRate.setTargetAtTime(pitch * 0.97, t, 0.08);
+    if (T_.lp) T_.lp.frequency.setTargetAtTime(5200 - 3200 * ld, t, 0.08);
     T_.drift.gn.gain.setTargetAtTime(0.4 * clamp((beta - 0.1) * 4, 0, 1) * sp * tg, t, 0.08);
     T_.skid.gn.gain.setTargetAtTime(0.4 * clamp((beta - 0.45) * 3 + (car.rslip > 0.3 && input.brk > 0.5 ? 0.6 : 0), 0, 1) * sp * tg, t, 0.06);
     T_.abs.gn.gain.setTargetAtTime(car.abs ? 0.35 : 0, t, 0.03);
@@ -406,31 +414,46 @@ function physics(dt) {
   car.ays = lerp(car.ays || 0, car.ay || 0, clamp(dt / 0.12, 0, 1));
   const dF = m * car.axs * hcg / L;
   const Fzf = Math.max(m * G * b / L - dF, m * G * 0.12), Fzr = Math.max(m * G * a / L + dF, m * G * 0.12);
-  // 左右の荷重移動: 曲がるほど外輪に寄り、合計のグリップが少し減る (タイヤは荷重に比例しきらない)
-  const latT = clamp(Math.abs(car.ays) * hcg / (1.5 * G), 0, 0.5);
-  const muF = mu * (1 - 0.18 * latT * latT * 4) * (1 - 0.05 * (Fzf / (m * G * 0.5) - 1));
-  const muR = mu * (1 - 0.18 * latT * latT * 4) * (1 - 0.05 * (Fzr / (m * G * 0.5) - 1));
+  // ===== タイヤ: 4 輪それぞれの荷重 → グリップ =====
+  // 左右の荷重移動: 曲がると外輪に荷重が乗る。タイヤは荷重に比例してはグリップが増えない (荷重感度) ので、
+  //   外輪に寄るほど軸の合計グリップが減る。前のロール剛性を高めにしてある市販車は前が先に限界 = 弱アンダー
+  const trk = 1.5, Fz0 = m * G / 4, rollF = CAR.drive === "FF" ? 0.62 : 0.55;
+  const dLat = m * car.ays * hcg / trk;
+  const muLoad = Fz => mu * (1.08 - 0.16 * (Fz / Fz0));            // 荷重が大きいほど μ が下がる
+  const axle = (Fz, share) => {
+    const d = dLat * share, zi = Math.max(Fz / 2 - Math.abs(d), 0), zo = Fz / 2 + Math.abs(d);
+    return { cap: muLoad(zi) * zi + muLoad(zo) * zo, outer: zo };
+  };
+  const AF = axle(Fzf, rollF), AR = axle(Fzr, 1 - rollF);
   // 前後の力 (ブレーキは前 65 : 後 35)
-  const Fb = brk * 1.25 * m * G, sgn = Math.sign(vx) || 1;
+  const Fb = brk * 1.3 * m * G, sgn = Math.sign(vx) || 1;
   let Fxf = Fdrive * (1 - rearShare) - ((Fb * 0.65 + Feb * (1 - rearShare)) * (av > 0.3 ? sgn : 0));
   let Fxr = Fdrive * rearShare - ((Fb * 0.35 + Feb * rearShare) * (av > 0.3 ? sgn : 0));
-  const capF = muF * Fzf, capR = muR * Fzr;
-  // ABS: ブレーキでタイヤがロックしそうになったら力を抜く (ガガガ)
+  const capXf = AF.cap * 1.06, capXr = AR.cap * 1.06;   // 縦 (加減速) は横より少しだけ強い
+  // ABS: ブレーキでロックしそうになったら力を抜く (ガガガ)
   car.abs = false;
   if (Fb > 0 && av > 3) {
-    if (-Fxf > capF) { Fxf = -capF * 0.97; car.abs = true; }
-    if (-Fxr > capR) { Fxr = -capR * 0.97; car.abs = true; }
+    if (-Fxf > capXf * 0.98) { Fxf = -capXf * (0.9 + 0.06 * Math.sin(performance.now() / 18)); car.abs = true; }
+    if (-Fxr > capXr * 0.98) { Fxr = -capXr * (0.9 + 0.06 * Math.sin(performance.now() / 18)); car.abs = true; }
   }
-  car.fslip = Math.max(0, Math.abs(Fxf) / capF - 1); car.rslip = Math.max(0, Math.abs(Fxr) / capR - 1);
-  Fxf = clamp(Fxf, -capF, capF) * (car.fslip > 0 ? 0.85 : 1);    // 限界を超えると空転 / ロックで少し落ちる
-  Fxr = clamp(Fxr, -capR, capR) * (car.rslip > 0 ? 0.85 : 1);
-  // 横の力 (タイヤの滑り角 → 力。限界を超えると少し落ちる)
+  // ホイールスピン: 一度空転すると、力を緩めるまで滑り続ける (ヒステリシス)。滑っているタイヤは縦も横も弱い
+  const spinUpd = (st, Fx, cap) => {
+    const dem = Math.abs(Fx) / cap;
+    st = dem > 1.0 ? Math.min(1, st + dt * 6 * (dem - 0.9)) : dem < 0.85 ? Math.max(0, st - dt * 4) : st;
+    return st;
+  };
+  car.spinF = spinUpd(car.spinF || 0, Fxf, capXf); car.spinR = spinUpd(car.spinR || 0, Fxr, capXr);
+  Fxf = clamp(Fxf, -capXf, capXf) * (1 - 0.22 * car.spinF);
+  Fxr = clamp(Fxr, -capXr, capXr) * (1 - 0.22 * car.spinR);
+  car.fslip = car.spinF; car.rslip = car.spinR;
+  // 横の力: 滑り角 → 力 (Pacejka 風)。ピークの角度は荷重が大きいほど大きい = 限界が分かりやすく、じわっと出る
   const maxDelta = 0.36 / (1 + (av / 38) ** 2);
   const delta = steer * maxDelta;
-  // 市販車は安定方向 (弱アンダー) に作ってある: 後輪は限界を超えても落ち方がゆるやか
-  const tire = (alpha, Fz, muA, Fx, C, B) => {
-    const D = muA * Fz * Math.sqrt(Math.max(0.02, 1 - (Fx / (muA * Fz)) ** 2));   // 前後に使った分だけ横が減る (摩擦円)
-    return D * Math.sin(C * Math.atan(B * alpha));
+  const tire = (alpha, cap, capX, Fx, Fz, C, E, spin) => {
+    const D = cap * Math.sqrt(Math.max(0.03, 1 - (Fx / capX) ** 2)) * (1 - 0.45 * spin);   // 摩擦円 (楕円) + 空転中は横が抜ける
+    const B = 11 * Math.pow(Fz0 * 2 / Math.max(Fz, 1), 0.35);
+    const x = B * alpha;
+    return D * Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
   };
   let Fyf = 0, Fyr = 0, ax, ay, rdot, vydot;
   const drag = 0.5 * 1.2 * 0.66 * vx * av, roll = (off ? 0.12 : 0.015) * m * G * sgn;
@@ -438,16 +461,26 @@ function physics(dt) {
   const slope = (T.h[(k + 1) % N] - T.h[k % N]) / T.seg;
   if (av > 2.5) {
     const af = delta - Math.atan2(vy + a * r, Math.abs(vx)), ar = -Math.atan2(vy - b * r, Math.abs(vx));
-    Fyf = tire(af, Fzf, muF, Fxf, 1.6, 12); Fyr = tire(ar, Fzr, muR * 1.05, Fxr, 1.35, 11);
+    // 前: ピークを過ぎるとはっきり落ちる (アンダーで押し出される)。後: なだらか (急に巻かない)
+    const tf = tire(af, AF.cap, capXf, Fxf, Fzf, 1.55, -0.6, car.spinF), tr = tire(ar, AR.cap * 1.03, capXr, Fxr, Fzr, 1.4, -0.2, car.spinR);
+    // タイヤの横の力は、転がりながら少しずつ立ち上がる (緩和長 0.4m)
+    const rel = clamp(av * dt / 0.4, 0, 1);
+    car.fyf = (car.fyf || 0) + (tf - (car.fyf || 0)) * rel; car.fyr = (car.fyr || 0) + (tr - (car.fyr || 0)) * rel;
+    Fyf = car.fyf; Fyr = car.fyr;
     ax = (Fxf * Math.cos(delta) - Fyf * Math.sin(delta) + Fxr - drag - roll) / m - G * slope + vy * r;
     ay = (Fyf * Math.cos(delta) + Fxf * Math.sin(delta) + Fyr) / m;
     vydot = ay - vx * r;
     rdot = (a * (Fyf * Math.cos(delta) + Fxf * Math.sin(delta)) - b * Fyr) / Iz;
-    car.slip = Math.max(Math.abs(af), Math.abs(ar)) / 0.12 + (car.rslip + car.fslip) * 2;
+    // 音用: 軸ごとの「限界の何割か」と、外輪にかかる荷重
+    const pk = Fz => 0.105 * Math.pow(Fz / (Fz0 * 2), 0.35);   // 荷重が大きいほどピークの滑り角が大きい
+    car.uF = Math.abs(af) / pk(Fzf) + car.spinF; car.uR = Math.abs(ar) / pk(Fzr) + car.spinR;
+    car.slip = Math.max(car.uF, car.uR);
+    car.tload = Math.max(AF.outer, AR.outer) / Fz0;
   } else {   // 低速: 滑りは無い
     ax = (Fxf + Fxr - drag - roll) / m - G * slope;
     if (brk > 0.05 && thr < 0.05 && av < 0.5) { ax = 0; car.v = 0; }
-    r = 0; car.yaw = vx * Math.tan(delta) / L; ay = vx * car.yaw; vydot = -vy * 10; rdot = 0; car.slip = 0;
+    r = 0; car.yaw = vx * Math.tan(delta) / L; ay = vx * car.yaw; vydot = -vy * 10; rdot = 0; car.slip = 0; car.uF = car.uR = 0; car.tload = 1;
+    car.fyf = car.fyr = 0;
   }
   car.ax = ax - vy * (car.yaw || 0); car.ay = ay;
   car.v += ax * dt; car.vy = vy + vydot * dt; if (av > 2.5) car.yaw += rdot * dt;
