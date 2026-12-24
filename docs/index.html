@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-24e";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-24f";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -100,7 +100,8 @@ function resetCar(s) {
 
 // ---------- 入力 (タッチ: ハンドル・アクセル/ブレーキのバー・ボタン) ----------
 const input = { steer: 0, thr: 0, brk: 0 };
-const wheel = { angle: 0, pid: null, grab: 0 };   // ハンドルの角度 (度) -180〜180
+const wheel = { angle: 0, pid: null, grab: 0 };   // ハンドルの角度 (度) -120〜120
+const WMAX = 120;   // ハンドルを回せる角度 (左右それぞれ)
 const bars = { thr: null, brk: null };            // 押している指の id
 const keys = {};
 function layout() {
@@ -174,7 +175,7 @@ function pmove(e) {
     while (a - wheel.angle > 180) a -= 360;
     while (a - wheel.angle < -180) a += 360;
     if (Math.abs(a - wheel.angle) > 90) { wheel.grab = wheelAng(p, L) - wheel.angle; return; }   // 指を持ち替えた
-    wheel.angle = clamp(a, -180, 180);
+    wheel.angle = clamp(a, -WMAX, WMAX);
   }
 }
 function pup(e) {
@@ -358,11 +359,11 @@ function physics(dt) {
   let thr = input.thr, brk = input.brk;
   if (keys["ArrowUp"] || keys["w"]) thr = 1;
   if (keys["ArrowDown"] || keys["s"]) brk = 1;
-  let steer = wheel.angle / 180;
-  if (keys["ArrowLeft"]) wheel.angle = Math.max(-180, wheel.angle - 300 * dt);
-  else if (keys["ArrowRight"]) wheel.angle = Math.min(180, wheel.angle + 300 * dt);
+  let steer = wheel.angle / WMAX;
+  if (keys["ArrowLeft"]) wheel.angle = Math.max(-WMAX, wheel.angle - 300 * dt);
+  else if (keys["ArrowRight"]) wheel.angle = Math.min(WMAX, wheel.angle + 300 * dt);
   else if (wheel.pid === null) wheel.angle *= Math.pow(0.0005, dt);   // 離すとセンターへ戻る
-  steer = wheel.angle / 180;
+  steer = wheel.angle / WMAX;
   input.steer = steer;
 
   const v = car.v, av = Math.abs(v);
@@ -955,7 +956,7 @@ function menuScreen() {
     g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
     g.fillText(loadErr ? "読み込みエラー: " + loadErr : DATA ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.62);
     g.font = `${Math.round(u * 2)}px sans-serif`; g.fillStyle = "#aaa";
-    g.fillText("左下のハンドルを指で回す (±180°) / 右下のバー: アクセル・ブレーキ", W / 2, H * 0.78);
+    g.fillText("左下のハンドルを指で回す (±120°) / 右下のバー: アクセル・ブレーキ", W / 2, H * 0.78);
     g.fillStyle = "#667"; g.fillText("ver " + VER, W / 2, H * 0.9);
     return;
   }
