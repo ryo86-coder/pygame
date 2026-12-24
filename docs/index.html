@@ -8,13 +8,14 @@
 <title>Driving Simulator - Nordschleife S2000</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-canvas{display:block;width:100vw;height:100vh;touch-action:none}
+canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
+#sa{position:fixed;left:0;top:0;width:0;height:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden}
 #rot{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#fff;font:bold 22px sans-serif;background:#111;text-align:center}
 @media (orientation:portrait){#rot{display:flex}}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c"></canvas><div id="sa"></div>
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
@@ -22,12 +23,25 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
 let W = 0, H = 0, DPR = 1;
+// iPhone: 100vh はツールバーの下まで含むので、実際に見えている大きさ (visualViewport) に合わせる
+// ノッチ・角の丸み (safe area) の分だけ内側にボタンを置く
+let SA = { l: 0, r: 0, t: 0, b: 0 };
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  W = Math.round(innerWidth * DPR); H = Math.round(innerHeight * DPR);
+  const vv = window.visualViewport;
+  const cw = vv ? vv.width : innerWidth, ch = vv ? vv.height : innerHeight;
+  cv.style.width = cw + "px"; cv.style.height = ch + "px";
+  W = Math.round(cw * DPR); H = Math.round(ch * DPR);
   cv.width = W; cv.height = H;
+  const cs = getComputedStyle(document.getElementById("sa"));
+  SA = { l: parseFloat(cs.paddingLeft) * DPR || 0, r: parseFloat(cs.paddingRight) * DPR || 0,
+         t: parseFloat(cs.paddingTop) * DPR || 0, b: parseFloat(cs.paddingBottom) * DPR || 0 };
+  window.scrollTo(0, 0);
 }
-addEventListener("resize", resize); resize();
+addEventListener("resize", resize);
+addEventListener("orientationchange", () => setTimeout(resize, 300));
+if (window.visualViewport) visualViewport.addEventListener("resize", resize);
+resize(); setTimeout(resize, 500);
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -79,6 +93,17 @@ const wheel = { angle: 0, pid: null, grab: 0 };   // ハンドルの角度 (度)
 const bars = { thr: null, brk: null };            // 押している指の id
 const keys = {};
 function layout() {
+  const L0 = layoutRaw(), ox = SA.l, sw = W - SA.l - SA.r;
+  return L0;
+}
+function layoutRaw() {
+  const W0 = W, H0 = H;
+  { const W = W0 - SA.l - SA.r, H = H0 - SA.b - SA.t;
+  const L = layoutIn(W, H);
+  for (const k in L) if (L[k] && typeof L[k] === "object") { L[k].x += SA.l; L[k].y += SA.t; }
+  return L; }
+}
+function layoutIn(W, H) {
   const u = Math.min(W, H * 2) / 100;   // 画面の大きさの基準
   const R = Math.min(H * 0.21, W * 0.11);
   return {
@@ -457,7 +482,7 @@ function hud() {
   g.textBaseline = "alphabetic";
   // 速度・ギア・回転計
   const kmh = Math.abs(car.v) * 3.6;
-  const cx = W / 2, by = H - u * 2;
+  const cx = W / 2, by = H - SA.b - u * 2;
   g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(cx - u * 16, by - u * 13, u * 32, u * 13.5);
   const rw = u * 28, rx = cx - rw / 2, ry = by - u * 12;
   const fr = clamp(car.rpm / 10000, 0, 1);
@@ -472,16 +497,16 @@ function hud() {
   g.font = `bold ${Math.round(u * 2)}px sans-serif`; g.fillText(car.auto ? "AT" : "MT", cx + u * 9, by - u * 0.1);
   g.fillStyle = "#ccc"; g.font = `${Math.round(u * 1.8)}px sans-serif`; g.fillText(Math.round(car.rpm) + " rpm", cx + u * 12, ry - u * 0.6);
   // ラップ・区間
-  g.textAlign = "left"; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(u * 2, u * 8, u * 25, u * 12.5);
+  g.textAlign = "left"; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(SA.l + u * 2, SA.t + u * 8, u * 25, u * 12.5);
   g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 2.6)}px monospace`;
   const now = performance.now() / 1000;
-  g.fillText("LAP  " + fmt(car.lapStart === null ? 0 : now - car.lapStart), u * 3, u * 11);
-  g.fillText("LAST " + fmt(car.lastLap), u * 3, u * 14);
-  g.fillText("BEST " + fmt(car.best), u * 3, u * 17);
+  g.fillText("LAP  " + fmt(car.lapStart === null ? 0 : now - car.lapStart), SA.l + u * 3, SA.t + u * 11);
+  g.fillText("LAST " + fmt(car.lastLap), SA.l + u * 3, SA.t + u * 14);
+  g.fillText("BEST " + fmt(car.best), SA.l + u * 3, SA.t + u * 17);
   g.font = `bold ${Math.round(u * 2.2)}px sans-serif`; g.fillStyle = "#ffe080";
-  g.fillText(sectionAt(car.s) + "   " + (car.s / 1000).toFixed(2) + " / " + (LEN / 1000).toFixed(1) + " km", u * 3, u * 19.4);
+  g.fillText(sectionAt(car.s) + "   " + (car.s / 1000).toFixed(2) + " / " + (LEN / 1000).toFixed(1) + " km", SA.l + u * 3, SA.t + u * 19.4);
   // ミニマップ
-  const mw = u * 20, mh = H * 0.32, mx = W - mw - u * 2, my = u * 2;
+  const mw = u * 20, mh = H * 0.32, mx = W - SA.r - mw - u * 2, my = SA.t + u * 2;
   g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(mx, my, mw, mh);
   const sc = Math.min((mw - u * 2) / (mapBox.x1 - mapBox.x0), (mh - u * 2) / (mapBox.y1 - mapBox.y0));
   const ox = mx + (mw - (mapBox.x1 - mapBox.x0) * sc) / 2, oy = my + (mh - (mapBox.y1 - mapBox.y0) * sc) / 2;
