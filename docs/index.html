@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -19,6 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
+const VER = "2026-12-24b";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -220,7 +222,7 @@ async function initAudio() {
   const comp = ctx.createDynamicsCompressor(); audio.master.connect(comp); comp.connect(ctx.destination);
   audio.eng = ctx.createGain(); audio.eng.gain.value = 0.85; audio.eng.connect(audio.master);
   audio.load = async (name) => {
-    const r = await fetch("snd/" + name + ".wav"); const ab = await r.arrayBuffer();
+    const r = await fetch("snd/" + name + ".wav?v=" + VER); const ab = await r.arrayBuffer();
     return await new Promise((ok, ng) => ctx.decodeAudioData(ab, ok, ng));
   };
   // タイヤのスキール音・風切り音 (ノイズから作る)
@@ -917,6 +919,7 @@ function menuScreen() {
     g.fillText(loadErr ? "読み込みエラー: " + loadErr : DATA ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.62);
     g.font = `${Math.round(u * 2)}px sans-serif`; g.fillStyle = "#aaa";
     g.fillText("左下のハンドルを指で回す (±180°) / 右下のバー: アクセル・ブレーキ", W / 2, H * 0.78);
+    g.fillStyle = "#667"; g.fillText("ver " + VER, W / 2, H * 0.9);
     return;
   }
   g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
@@ -973,7 +976,7 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
-fetch("data.json").then(r => r.json()).then(d => { DATA = d; setCourse(d.courses[0]); T = null; }).catch(e => { loadErr = String(e); });
+fetch("data.json?v=" + VER).then(r => r.json()).then(d => { DATA = d; setCourse(d.courses[0]); T = null; }).catch(e => { loadErr = String(e); });
 requestAnimationFrame(frame);
 </script>
 </body>
