@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-24f";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-24h";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -136,8 +136,17 @@ const pts = new Map();   // pointerId -> {x,y}
 function barValue(p, r) { return clamp((r.y + r.h - p.y) / r.h, 0, 1); }
 function wheelAng(p, L) { return Math.atan2(p.x - L.wheel.x, -(p.y - L.wheel.y)) * 180 / Math.PI; }
 let started = false, view = 0, muted = false;
-let TRANS = "AT";   // ミッション: AT (自動) / MT (手動・クラッチ) / DCT (手動・一瞬で変速)
-const SHIFT_T = { AT: 0.35, MT: 0.30, DCT: 0.07 };
+let TRANS = "AT";   // ミッション: AT (自動) / MT (手動・クラッチ) / DCT (一瞬で変速・自動も) / SEQ (シーケンシャル: 手動のみ・速い) / CVT (無段変速)
+const TRANS_LIST = ["AT", "MT", "DCT", "SEQ", "CVT"];
+const nextTrans = () => { TRANS = TRANS_LIST[(TRANS_LIST.indexOf(TRANS) + 1) % TRANS_LIST.length]; };
+// タイヤ: グリップ (mu)、後輪だけの係数 (rear)、鳴きやすさ
+const TIRES = [
+  { name: "エコ", mu: 0.84, rear: 1.0, sq: 0.8 }, { name: "ストリート", mu: 0.94, rear: 1.0, sq: 0.9 },
+  { name: "スポーツ", mu: 1.0, rear: 1.0, sq: 1.0 }, { name: "ハイグリップ", mu: 1.08, rear: 1.0, sq: 1.0 },
+  { name: "Sタイヤ", mu: 1.17, rear: 1.0, sq: 1.1 }, { name: "スリック", mu: 1.3, rear: 1.0, sq: 1.2 },
+  { name: "ドリフト", mu: 0.95, rear: 0.82, sq: 1.3 }];
+let TIRE = 2;
+const SHIFT_T = { AT: 0.35, MT: 0.30, DCT: 0.07, SEQ: 0.11, CVT: 0 };
 function pdown(e) {
   e.preventDefault();
   const p = { x: e.clientX * DPR, y: e.clientY * DPR };
@@ -151,7 +160,7 @@ function pdown(e) {
   if (inRect(p, L.snd)) { muted = !muted; if (audio.master) audio.master.gain.value = muted ? 0 : 0.9; return; }
   if (inRect(p, L.up)) { shift(1, true); return; }
   if (inRect(p, L.dn)) { shift(-1, true); return; }
-  if (inRect(p, L.at)) { TRANS = TRANS === "AT" ? "MT" : TRANS === "MT" ? "DCT" : "AT"; return; }
+  if (inRect(p, L.at)) { nextTrans(); return; }
   const pad = L.u * 2;
   const grow = r => ({ x: r.x - pad, y: r.y - pad * 3, w: r.w + pad * 2, h: r.h + pad * 6 });
   if (inRect(p, grow(L.acc))) { bars.thr = e.pointerId; input.thr = barValue(p, L.acc); return; }
@@ -194,6 +203,7 @@ addEventListener("keydown", e => { keys[e.key] = true; if (!started) { start(); 
 addEventListener("keyup", e => { keys[e.key] = false; });
 
 function shift(d, byHand) {
+  if (TRANS === "CVT") return;   // 無段変速: ギアは無い
   if (byHand && TRANS === "DCT") car.manualT = 4;   // DCT: パドルを使ったら 4 秒間は手動、その後は自動に戻る
   const ng = clamp(car.gear + d, 1, CAR.gears.length);
   if (ng === car.gear) return;
@@ -202,8 +212,9 @@ function shift(d, byHand) {
     if (r > CAR.redline + 300) return;
   }
   car.gear = ng; car.shiftT = SHIFT_T[TRANS];
-  playFx(TRANS === "MT" ? "mt_gate" : TRANS === "DCT" ? (d > 0 ? "dct_brap" : "pop") : "at_shift", TRANS === "MT" ? 0.8 : 0.5);
-  if (d > 0 && car.boost > 0.5 && TRANS !== "DCT") car.bov = true;
+  playFx(TRANS === "MT" ? "mt_gate" : TRANS === "SEQ" ? (d > 0 ? "mt_gate" : "pop") : TRANS === "DCT" ? (d > 0 ? "dct_brap" : "pop") : "at_shift", TRANS === "MT" ? 0.8 : TRANS === "SEQ" ? 0.6 : 0.5, TRANS === "SEQ" ? 1.5 : 1);
+  if (TRANS === "SEQ" && d > 0 && car.rpm > CAR.redline * 0.7) playFx("pop", 0.35);
+  if (d > 0 && car.boost > 0.5 && TRANS !== "DCT" && TRANS !== "SEQ") car.bov = true;
 }
 
 // ---------- 音 (PC 版で作った S2000 のエンジン音ループ) ----------
@@ -368,12 +379,21 @@ function physics(dt) {
 
   const v = car.v, av = Math.abs(v);
   const off = Math.abs(car.x) > ROAD_HALF + CURB;
-  const mu = (off ? 0.66 : 1.32) * CAR.grip;       // 路面のグリップ (芝は滑る)
-  const ratio = CAR.gears[car.gear - 1] * CAR.final;
+  const TI = TIRES[TIRE];
+  const mu = (off ? 0.66 : 1.32) * CAR.grip * (off ? 1 : TI.mu);       // 路面のグリップ (芝は滑る) × タイヤ
+  let ratio = CAR.gears[car.gear - 1] * CAR.final;
+  if (TRANS === "CVT") {   // 無段変速: アクセルの量で狙う回転数に合わせて変速比を連続的に変える (踏むと最高出力の回転に張り付く)
+    if (!CAR._pkRpm) { let best = 0; for (const [rr, t] of CAR.torque) if (t * rr > best) { best = t * rr; CAR._pkRpm = rr; } }
+    const want = lerp(CAR.idle + 900, CAR._pkRpm, clamp(thr * 1.2, 0, 1)) * (brk > 0.2 ? 0.85 : 1);
+    const lo = CAR.gears[0] * CAR.final, hi = CAR.gears[CAR.gears.length - 1] * CAR.final * 0.8;
+    const tgt = clamp(want * 2 * Math.PI / 60 * CAR.r / Math.max(av, 0.5), hi, lo);
+    car.cvtR = car.cvtR ? lerp(car.cvtR, tgt, clamp(dt * 3, 0, 1)) : lo; ratio = car.cvtR;
+    car.gear = 1 + Math.round((1 - (ratio - hi) / (lo - hi)) * (CAR.gears.length - 1));   // 表示用
+  }
   // エンジン回転数 (発進は半クラッチ / トルコン相当で回転を保つ)
   const wheelRpm = av / CAR.r * ratio * 60 / (2 * Math.PI);
-  const stall = TRANS === "AT" ? 1500 + 2500 * thr : 1200 + 4000 * thr;   // 発進: AT はトルコン、MT/DCT はクラッチをつないでいく回転
-  let rpm = (car.gear === 1 || TRANS !== "AT") ? Math.max(wheelRpm, lerp(CAR.idle, stall, clamp(1 - av / 8, 0, 1))) : Math.max(wheelRpm, CAR.idle);
+  const stall = TRANS === "AT" || TRANS === "CVT" ? 1500 + 2500 * thr : 1200 + 4000 * thr;   // 発進: AT はトルコン、MT/DCT はクラッチをつないでいく回転
+  let rpm = (car.gear === 1 || (TRANS !== "AT" && TRANS !== "CVT")) ? Math.max(wheelRpm, lerp(CAR.idle, stall, clamp(1 - av / 8, 0, 1))) : Math.max(wheelRpm, CAR.idle);
   car.rpm = lerp(car.rpm, rpm, clamp(dt * 18, 0, 1));
   // AT: 自動で変速
   if (car.manualT > 0) car.manualT -= dt;
@@ -403,9 +423,9 @@ function physics(dt) {
   const vx = car.v, vy = car.vy || 0; let r = car.yaw;
   // 駆動力 (エンジン → ギア → タイヤ)
   let Fdrive = 0;
-  if (car.shiftT <= 0 && car.rpm < CAR.redline + 100) Fdrive = thr * torqueAt(car.rpm) * ratio * 0.9 / CAR.r;
+  if (car.shiftT <= 0 && car.rpm < CAR.redline + 100) Fdrive = thr * torqueAt(car.rpm) * ratio * (TRANS === "CVT" ? 0.84 : 0.9) / CAR.r;
   if (car.rpm > CAR.redline) Fdrive = 0;          // レブリミッター
-  if (TRANS === "MT" && car.shiftT > 0) Fdrive = 0;
+  if ((TRANS === "MT" || TRANS === "SEQ") && car.shiftT > 0) Fdrive = 0;
   // トラクションコントロール (TCS): 駆動輪が空転したり、横滑りが大きくなったらアクセルを絞る
   const betaNow = Math.abs(Math.atan2(car.vy || 0, Math.max(Math.abs(car.v), 1)));
   car.tcs = (car.rslip + car.fslip > 0.03) || betaNow > 0.05;
@@ -473,7 +493,7 @@ function physics(dt) {
   if (av > 2.5) {
     const af = delta - Math.atan2(vy + a * r, Math.abs(vx)), ar = -Math.atan2(vy - b * r, Math.abs(vx));
     // 前: ピークを過ぎるとはっきり落ちる (アンダーで押し出される)。後: なだらか (急に巻かない)
-    const tf = tire(af, AF.cap, capXf, Fxf, Fzf, 1.55, -0.6, car.spinF), tr = tire(ar, AR.cap * 1.18, capXr, Fxr, Fzr, 1.25, 0, car.spinR * 0.6);
+    const tf = tire(af, AF.cap, capXf, Fxf, Fzf, 1.55, -0.6, car.spinF), tr = tire(ar, AR.cap * 1.18 * TI.rear, capXr, Fxr, Fzr, 1.25, 0, car.spinR * 0.6);
     // タイヤの横の力は、転がりながら少しずつ立ち上がる (緩和長 0.4m)
     const rel = clamp(av * dt / 0.4, 0, 1);
     car.fyf = (car.fyf || 0) + (tf - (car.fyf || 0)) * rel; car.fyr = (car.fyr || 0) + (tr - (car.fyr || 0)) * rel;
@@ -486,7 +506,7 @@ function physics(dt) {
     rdot = (a * (Fyf * Math.cos(delta) + Fxf * Math.sin(delta)) - b * Fyr) / Iz;
     // 横滑り防止 (ESC): お尻が大きく流れたら、外側のブレーキをつまんで車の向きを戻す
     const beta = Math.atan2(vy, Math.abs(vx));
-    if (Math.abs(beta) > 0.04) rdot += Math.sign(beta) * (Math.abs(beta) - 0.04) * 16 * Math.min(1, av / 15);
+    if (Math.abs(beta) > (TI.rear < 1 ? 0.2 : 0.04)) rdot += Math.sign(beta) * (Math.abs(beta) - 0.04) * 16 * Math.min(1, av / 15);
     // ヨーの出すぎも抑える (アクセルオフで急に巻かない)
     const rMax = Math.abs(ay) / Math.max(av, 3) * 1.15 + 0.05; if (Math.abs(r) > rMax) rdot -= Math.sign(r) * (Math.abs(r) - rMax) * 8;
     // 音用: 軸ごとの「限界の何割か」と、外輪にかかる荷重
@@ -742,6 +762,36 @@ const LOOK = {
   swift:  { col: "#ffcc00", shape: "hatch", wing: "small", tail: "bar",   pipes: 2, w: 1.74, h: 1.50 },
   beat:   { col: "#ffd400", shape: "mid",   wing: "none",  tail: "bar",   pipes: 1, w: 1.40, h: 1.18 },
   cappuccino:{ col: "#c8102e", shape: "coupe", wing: "none", tail: "round", pipes: 1, w: 1.40, h: 1.19 },
+  golf: { col: "#d8d8d8", shape: "hatch", wing: "small", tail: "bar", pipes: 2, w: 1.79, h: 1.45 },
+  golf2: { col: "#b5121b", shape: "hatch", wing: "none", tail: "bar", pipes: 1, w: 1.68, h: 1.41 },
+  celsior: { col: "#1a1a1a", shape: "sedan", wing: "none", tail: "bar", pipes: 2, w: 1.83, h: 1.43 },
+  veyron: { col: "#1d2a6b", shape: "super", wing: "duck", tail: "round", pipes: 1, w: 1.99, h: 1.21 },
+  v37_400r: { col: "#e8e8e8", shape: "sedan", wing: "duck", tail: "round", pipes: 2, w: 1.82, h: 1.44 },
+  ttrs: { col: "#3a3d42", shape: "coupe", wing: "duck", tail: "bar", pipes: 2, w: 1.83, h: 1.34 },
+  m190e: { col: "#2a2a2e", shape: "sedan", wing: "big", tail: "bar", pipes: 1, w: 1.71, h: 1.36 },
+  tiida: { col: "#a8b4c0", shape: "hatch", wing: "none", tail: "bar", pipes: 1, w: 1.7, h: 1.53 },
+  mini_r53: { col: "#1d3f2a", shape: "hatch", wing: "small", tail: "round", pipes: 2, w: 1.69, h: 1.42 },
+  p205: { col: "#c8102e", shape: "hatch", wing: "none", tail: "bar", pipes: 1, w: 1.57, h: 1.35 },
+  ae101: { col: "#e0e0e0", shape: "coupe", wing: "small", tail: "bar", pipes: 1, w: 1.69, h: 1.3 },
+  ep91: { col: "#e8e8e8", shape: "hatch", wing: "small", tail: "bar", pipes: 1, w: 1.62, h: 1.4 },
+  cj4a: { col: "#2a4fa8", shape: "coupe", wing: "small", tail: "bar", pipes: 1, w: 1.69, h: 1.36 },
+  ms3: { col: "#2b2d31", shape: "hatch", wing: "small", tail: "bar", pipes: 2, w: 1.77, h: 1.47 },
+  saxo: { col: "#f2f2f2", shape: "hatch", wing: "none", tail: "bar", pipes: 1, w: 1.6, h: 1.37 },
+  clio3: { col: "#ffcc00", shape: "hatch", wing: "small", tail: "bar", pipes: 1, w: 1.77, h: 1.48 },
+  i30n: { col: "#4a90d0", shape: "hatch", wing: "big", tail: "bar", pipes: 2, w: 1.8, h: 1.45 },
+  abarth595: { col: "#e8e8e8", shape: "hatch", wing: "small", tail: "round", pipes: 4, w: 1.63, h: 1.49 },
+  fl5: { col: "#e8e8e8", shape: "hatch", wing: "big", tail: "bar", pipes: 3, w: 1.89, h: 1.41 },
+  s660: { col: "#ffd400", shape: "mid", wing: "duck", tail: "bar", pipes: 1, w: 1.48, h: 1.18 },
+  alto_works: { col: "#c8102e", shape: "hatch", wing: "small", tail: "bar", pipes: 1, w: 1.48, h: 1.5 },
+  copen: { col: "#e8e8e8", shape: "coupe", wing: "duck", tail: "round", pipes: 1, w: 1.48, h: 1.28 },
+  az1: { col: "#c8102e", shape: "mid", wing: "none", tail: "bar", pipes: 1, w: 1.4, h: 1.15 },
+  jimny: { col: "#3c6e3c", shape: "sedan", wing: "none", tail: "bar", pipes: 1, w: 1.48, h: 1.73 },
+  charger_hellcat: { col: "#1a1a1a", shape: "sedan", wing: "duck", tail: "bar", pipes: 4, w: 1.91, h: 1.48 },
+  charger_rt: { col: "#8a1020", shape: "sedan", wing: "duck", tail: "bar", pipes: 2, w: 1.91, h: 1.48 },
+  s30_devil: { col: "#1a2a6b", shape: "coupe", wing: "duck", tail: "round", pipes: 1, w: 1.63, h: 1.29 },
+  "787b": { col: "#1aa35c", shape: "super", wing: "big", tail: "round", pipes: 2, w: 1.99, h: 1.0 },
+  amg_gt3: { col: "#e8e8e8", shape: "super", wing: "big", tail: "bar", pipes: 2, w: 2.04, h: 1.24 },
+  supra_gt: { col: "#c8102e", shape: "super", wing: "big", tail: "round", pipes: 2, w: 1.95, h: 1.1 },
 };
 function look() { return LOOK[CAR.key] || { col: "#b8c0c8", shape: "coupe", wing: "none", tail: "bar", pipes: 1, w: 1.75, h: 1.3 }; }
 function shade(hex, k) {   // 色を明るく (k>0) / 暗く (k<0)
@@ -1068,8 +1118,11 @@ function menuScreen() {
   const by2 = yb - u * 6.5;
   if (isC) { const go = { x: px, y: by2, w: pw, h: u * 6.5, act: "go" }; luxBtn(go, "COURSE  ▶", true); menuRects.push(go); }
   else {
-    const tr = { x: px, y: by2, w: pw * 0.38, h: u * 6.5, act: "trans" }; luxBtn(tr, TRANS, false); menuRects.push(tr);
-    const go = { x: px + pw * 0.41, y: by2, w: pw * 0.59, h: u * 6.5, act: "go" }; luxBtn(go, "DRIVE  ▶", true); menuRects.push(go);
+    const tr = { x: px, y: by2, w: pw * 0.22, h: u * 6.5, act: "trans" }; luxBtn(tr, TRANS, false); menuRects.push(tr);
+    const ty = { x: px + pw * 0.24, y: by2, w: pw * 0.38, h: u * 6.5, act: "tire" }; luxBtn(ty, TIRES[TIRE].name, false); menuRects.push(ty);
+    g.fillStyle = "#8c867c"; g.font = `${Math.round(u * 1.3)}px sans-serif`; g.textAlign = "center";
+    g.fillText("ミッション", tr.x + tr.w / 2, by2 - u * 1); g.fillText("タイヤ", ty.x + ty.w / 2, by2 - u * 1);
+    const go = { x: px + pw * 0.64, y: by2, w: pw * 0.36, h: u * 6.5, act: "go" }; luxBtn(go, "DRIVE ▶", true); menuRects.push(go);
   }
 }
 function luxBtn(r, label, main) {
@@ -1084,7 +1137,8 @@ function menuTap(p) {
   for (const r of menuRects) if (inRect(p, r) && (r.act !== "pick" || (p.y >= r.clipY0 && p.y <= r.clipY1))) {
     if (r.act === "back") { menu = "course"; menuScroll = 0; }
     else if (r.act === "filt") { menuFilt[menu] = r.i; menuScroll = 0; }
-    else if (r.act === "trans") TRANS = TRANS === "AT" ? "MT" : TRANS === "MT" ? "DCT" : "AT";
+    else if (r.act === "trans") nextTrans();
+    else if (r.act === "tire") TIRE = (TIRE + 1) % TIRES.length;
     else if (r.act === "pick") { if (menuSel[menu] === r.c && !menuDrag?.moved) { menuSel[menu] = r.c; menuTap({ x: -1, y: -1, go: true }); } else menuSel[menu] = r.c; }
     else if (r.act === "go") goMenu();
     return;
