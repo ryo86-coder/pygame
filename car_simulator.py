@@ -5194,8 +5194,12 @@ class Race:
                 lat_f *= 0.45
             if df < 1.0:
                 lat_r *= 0.45
-        stiff_f = TIRE_STIFF_F * fz_f
-        stiff_r = TIRE_STIFF_R * lay["stiff_r"] * fz_r
+        # コーナリングの硬さは荷重に比例しきらない (荷重 2 倍でも 1.6 倍ほど): 荷重が乗るほど限界の滑り角が大きくなり、
+        #   限界の手前がじわっと粘る (いきなり抜けない)。止まっているときの荷重ではこれまでと同じ値
+        stiff_f = TIRE_STIFF_F * fz_f ** 0.7 * max(self.load_f, 1.0) ** 0.3
+        stiff_r = TIRE_STIFF_R * lay["stiff_r"] * fz_r ** 0.7 * max(self.load_r, 1.0) ** 0.3
+        # 音用: いちばん荷重が乗っているタイヤ (外輪) が、止まっているときの何倍か
+        car._tire_load = max(fz_f / 2 + self.lt_f, fz_r / 2 + self.lt_r) / max(1.0, (self.load_f + self.load_r) / 4)
         self.grip_f, self.grip_r = grip_f, grip_r
 
         # ---- ハンドルの切れ角 ----
@@ -8885,8 +8889,10 @@ class EngineSound:
             sq = clamp(squeal, 0.0, 1.0)
             spd = clamp(car.speed / 20.0, 0.3, 1.0)                 # 遅いと小さい
             base = sq * TIRE_VOLUME * 0.85 * (1.0 - 0.4 * drift) * spd
-            hi_w = clamp(1.0 - sq * 1.6, 0.0, 1.0)                    # 鳴き始め
-            lo_w = clamp((sq - 0.55) / 0.45, 0.0, 1.0)                # 限界を超えて滑っている
+            # 荷重が乗るほど低く鈍い音に (外輪が潰れて接地面が広がる): 高い「キュッ」を減らし、低い「ギャー」を早めに混ぜる
+            ld = clamp((getattr(car, "_tire_load", 1.0) - 1.0) / 1.2, 0.0, 1.0)
+            hi_w = clamp(1.0 - sq * 1.6, 0.0, 1.0) * (1.0 - 0.6 * ld)   # 鳴き始め
+            lo_w = clamp(max((sq - 0.55) / 0.45, sq * ld * 0.8), 0.0, 1.0)   # 限界を超えて滑っている / 荷重が乗っている
             mid_w = max(0.0, 1.0 - hi_w - lo_w)
             # 入口の鳴きは途切れ途切れ (路面に貼り付いては離れる)
             self._sq_t = getattr(self, "_sq_t", 0.0) + 1.0 / 60.0
