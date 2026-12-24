@@ -12,8 +12,8 @@ python car_simulator.py
 ## スマホ版 (ブラウザ / タッチ)
 https://ryo86-coder.github.io/pygame/ を iPhone / Android のブラウザで開き、横向きにしてタップ。
 JavaScript 製 (docs/index.html) で、すぐ起動します。
-- コース: ニュルブルクリンク北コース / 筑波サーキット / 箱根ターンパイク
-- 車 11 台: GC8, R32, アヴェンタドール SVJ, GR86, S15, コルベット C8, MR2 (SW20), NSX, EG6, EK9, メガーヌ R.S.
+- コース 15: ニュル北コース、筑波、箱根ターンパイク、富士風、オーバル、榛名、いろは坂、椿ライン、筑波山 など
+- 車 23 台: GC8, R32, SVJ, GR86, S15, C8, MR2, NSX, EG6, EK9, メガーヌ, AE86, S2000, FD, FC, スープラ, R34, R35, GT3 RS, エボIII, GDB, DC2, 458
 - ミッション: AT / MT / DCT (車選びの画面か、走行中の右下ボタンで切り替え)
 - 右下の縦バー: アクセル (右) / ブレーキ (左)。左下のハンドル: 指で左右 180° まで回す
 - コース・車 (docs/data.json) とエンジン音 (docs/snd/) は PC 版から書き出したもの
