@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Driving Simulator - Nordschleife S2000</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#rot{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#fff;font:bold 22px sans-serif;background:#111;text-align:center}
+@media (orientation:portrait){#rot{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="rot">📱↻<br>横向きにしてください</div>
+<script>
+"use strict";
+// ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
+// PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.round(innerWidth * DPR); H = Math.round(innerHeight * DPR);
+  cv.width = W; cv.height = H;
+}
+addEventListener("resize", resize); resize();
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ---------- コース ----------
+let T = null;           // {seg, curv[], h[], sections[]}
+let N = 0, LEN = 0;
+let mapPts = null, mapBox = null;
+const ROAD_HALF = 5.0, CURB = 0.8, BARRIER = 7.1;
+function curvAt(i) { return T.curv[((i % N) + N) % N]; }
+function hAt(s) {
+  const f = ((s % LEN) + LEN) % LEN / T.seg, i = Math.floor(f), t = f - i;
+  return lerp(T.h[i % N], T.h[(i + 1) % N], t);
+}
+function sectionAt(s) {
+  let name = T.sections[0][1];
+  for (const [st, nm] of T.sections) if (st <= s) name = nm;
+  return name;
+}
+function buildMap() {
+  let x = 0, y = 0, a = 0; mapPts = [];
+  for (let i = 0; i < N; i++) { mapPts.push([x, y]); a += T.curv[i] * T.seg; x += Math.sin(a) * T.seg; y -= Math.cos(a) * T.seg; }
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const [px, py] of mapPts) { x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py); }
+  mapBox = { x0, y0, x1, y1 };
+}
+
+// ---------- 車 (S2000 AP1) ----------
+const CAR = {
+  mass: 1240, L: 2.4, r: 0.33, final: 4.1, gears: [3.133, 2.045, 1.481, 1.161, 0.97, 0.81],
+  idle: 900, redline: 9000, peak: 212,     // 250PS @ 8300rpm
+};
+function torqueAt(rpm) {     // 低速は細く、VTEC (6000rpm〜) で伸び、8300rpm で最高出力
+  let f;
+  if (rpm < 6000) f = 0.62 + 0.26 * (rpm - 1000) / 5000;
+  else if (rpm < 8300) f = 0.95 + 0.05 * Math.sin((rpm - 6000) / 2300 * Math.PI / 2);
+  else f = 1.0 - 0.18 * (rpm - 8300) / 700;
+  return CAR.peak * clamp(f, 0.4, 1.0);
+}
+const car = {};
+function resetCar(s) {
+  Object.assign(car, { s: s || 0, x: 1.5, psi: 0, v: 0, yaw: 0, rpm: CAR.idle, gear: 1, shiftT: 0,
+    auto: true, slip: 0, latG: 0, lonG: 0, lap: 0, lapStart: null, lastLap: null, best: null, hitT: 0, travelled: 0 });
+}
+
+// ---------- 入力 (タッチ: ハンドル・アクセル/ブレーキのバー・ボタン) ----------
+const input = { steer: 0, thr: 0, brk: 0 };
+const wheel = { angle: 0, pid: null, grab: 0 };   // ハンドルの角度 (度) -180〜180
+const bars = { thr: null, brk: null };            // 押している指の id
+const keys = {};
+function layout() {
+  const u = Math.min(W, H * 2) / 100;   // 画面の大きさの基準
+  const R = Math.min(H * 0.21, W * 0.11);
+  return {
+    u, wheel: { x: R * 1.25, y: H - R * 1.2, r: R },
+    acc: { x: W - u * 9, y: H * 0.42, w: u * 7, h: H * 0.52 },
+    brk: { x: W - u * 18, y: H * 0.42, w: u * 7, h: H * 0.52 },
+    up: { x: W - u * 28, y: H * 0.50, w: u * 7, h: u * 7 },
+    dn: { x: W - u * 28, y: H * 0.50 + u * 9, w: u * 7, h: u * 7 },
+    at: { x: W - u * 28, y: H * 0.50 + u * 18, w: u * 7, h: u * 5 },
+    reset: { x: u * 2, y: u * 2, w: u * 11, h: u * 5 },
+    view: { x: u * 15, y: u * 2, w: u * 11, h: u * 5 },
+    snd: { x: u * 28, y: u * 2, w: u * 11, h: u * 5 },
+  };
+}
+const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+const pts = new Map();   // pointerId -> {x,y}
+function barValue(p, r) { return clamp((r.y + r.h - p.y) / r.h, 0, 1); }
+function wheelAng(p, L) { return Math.atan2(p.x - L.wheel.x, -(p.y - L.wheel.y)) * 180 / Math.PI; }
+let started = false, view = 0, muted = false;
+function pdown(e) {
+  e.preventDefault();
+  const p = { x: e.clientX * DPR, y: e.clientY * DPR };
+  if (!started) { start(); return; }
+  if (audio.ctx && audio.ctx.state !== "running") audio.ctx.resume();
+  const L = layout();
+  pts.set(e.pointerId, p);
+  if (inRect(p, L.reset)) { resetCar(car.s - (car.s % 1)); return; }
+  if (inRect(p, L.view)) { view = (view + 1) % 2; return; }
+  if (inRect(p, L.snd)) { muted = !muted; if (audio.master) audio.master.gain.value = muted ? 0 : 0.9; return; }
+  if (inRect(p, L.up)) { car.auto = false; shift(1); return; }
+  if (inRect(p, L.dn)) { car.auto = false; shift(-1); return; }
+  if (inRect(p, L.at)) { car.auto = true; return; }
+  const pad = L.u * 2;
+  const grow = r => ({ x: r.x - pad, y: r.y - pad * 3, w: r.w + pad * 2, h: r.h + pad * 6 });
+  if (inRect(p, grow(L.acc))) { bars.thr = e.pointerId; input.thr = barValue(p, L.acc); return; }
+  if (inRect(p, grow(L.brk))) { bars.brk = e.pointerId; input.brk = barValue(p, L.brk); return; }
+  const dx = p.x - L.wheel.x, dy = p.y - L.wheel.y;
+  if (Math.hypot(dx, dy) < L.wheel.r * 1.5 && wheel.pid === null) {
+    wheel.pid = e.pointerId; wheel.grab = wheelAng(p, L) - wheel.angle;
+  }
+}
+function pmove(e) {
+  if (!pts.has(e.pointerId)) return;
+  e.preventDefault();
+  const p = { x: e.clientX * DPR, y: e.clientY * DPR }, L = layout();
+  pts.set(e.pointerId, p);
+  if (e.pointerId === bars.thr) input.thr = barValue(p, L.acc);
+  if (e.pointerId === bars.brk) input.brk = barValue(p, L.brk);
+  if (e.pointerId === wheel.pid) {
+    let a = wheelAng(p, L) - wheel.grab;
+    // 一番近い回転位置を選ぶ (±180° をまたいでも続けて回せる)
+    while (a - wheel.angle > 180) a -= 360;
+    while (a - wheel.angle < -180) a += 360;
+    if (Math.abs(a - wheel.angle) > 90) { wheel.grab = wheelAng(p, L) - wheel.angle; return; }   // 指を持ち替えた
+    wheel.angle = clamp(a, -180, 180);
+  }
+}
+function pup(e) {
+  pts.delete(e.pointerId);
+  if (e.pointerId === bars.thr) { bars.thr = null; input.thr = 0; }
+  if (e.pointerId === bars.brk) { bars.brk = null; input.brk = 0; }
+  if (e.pointerId === wheel.pid) wheel.pid = null;
+}
+cv.addEventListener("pointerdown", pdown, { passive: false });
+cv.addEventListener("pointermove", pmove, { passive: false });
+cv.addEventListener("pointerup", pup); cv.addEventListener("pointercancel", pup);
+document.addEventListener("touchmove", e => e.preventDefault(), { passive: false });
+document.addEventListener("gesturestart", e => e.preventDefault());
+addEventListener("keydown", e => { keys[e.key] = true; if (!started) start(); if (e.key === "a") shift(-1); if (e.key === "d") shift(1); if (e.key === "r") resetCar(car.s); });
+addEventListener("keyup", e => { keys[e.key] = false; });
+
+function shift(d) {
+  const ng = clamp(car.gear + d, 1, 6);
+  if (ng !== car.gear) { car.gear = ng; car.shiftT = 0.18; }
+}
+
+// ---------- 音 (PC 版で作った S2000 のエンジン音ループ) ----------
+const audio = { ctx: null, master: null, on: [], off: [], ready: false, loaded: 0 };
+const RPMS = []; for (let r = 1000; r <= 10000; r += 500) RPMS.push(r);
+function noiseBuf(ctx, sec) {
+  const b = ctx.createBuffer(1, ctx.sampleRate * sec, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+async function initAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ctx = new AC(); audio.ctx = ctx;
+  // iOS: 無音を 1 回鳴らして音を出せるようにする
+  const s0 = ctx.createBufferSource(); s0.buffer = ctx.createBuffer(1, 1, 22050); s0.connect(ctx.destination); s0.start(0);
+  ctx.resume();
+  audio.master = ctx.createGain(); audio.master.gain.value = 0.9;
+  const comp = ctx.createDynamicsCompressor(); audio.master.connect(comp); comp.connect(ctx.destination);
+  const eng = ctx.createGain(); eng.gain.value = 0.85; eng.connect(audio.master);
+  const load = async (name) => {
+    const r = await fetch("snd/" + name + ".wav"); const ab = await r.arrayBuffer();
+    return await new Promise((ok, ng) => ctx.decodeAudioData(ab, ok, ng));
+  };
+  const jobs = [];
+  for (const kind of ["on", "off"]) for (const rpm of RPMS) jobs.push((async () => {
+    const buf = await load(`e0_${kind}_${rpm}`);
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const gn = ctx.createGain(); gn.gain.value = 0;
+    src.connect(gn); gn.connect(eng); src.start(0);
+    audio[kind][RPMS.indexOf(rpm)] = { src, gn, rpm };
+    audio.loaded++;
+  })());
+  // タイヤのスキール音・風切り音 (ノイズから作る)
+  const nb = noiseBuf(ctx, 2);
+  const mk = (type, f, q) => {
+    const s = ctx.createBufferSource(); s.buffer = nb; s.loop = true;
+    const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+    const gn = ctx.createGain(); gn.gain.value = 0;
+    s.connect(fl); fl.connect(gn); gn.connect(audio.master); s.start(0);
+    return { gn, fl };
+  };
+  audio.squeal = mk("bandpass", 1050, 9);
+  audio.wind = mk("lowpass", 420, 0.7);
+  audio.road = mk("bandpass", 160, 1.2);
+  await Promise.all(jobs).catch(() => {});
+  audio.ready = true;
+}
+function updateAudio(dt) {
+  if (!audio.ready || !audio.ctx) return;
+  const t = audio.ctx.currentTime, k = 0.03;
+  const rpm = clamp(car.rpm, 1000, 9999);
+  const f = (rpm - 1000) / 500, i0 = Math.floor(f), fr = f - i0;
+  const load = clamp(input.thr * (car.shiftT > 0 ? 0.2 : 1), 0, 1);
+  for (const kind of ["on", "off"]) {
+    const arr = audio[kind], w = kind === "on" ? 0.25 + 0.75 * load : 0.75 * (1 - load) + 0.05;
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i]; if (!a) continue;
+      let gv = i === i0 ? (1 - fr) : i === i0 + 1 ? fr : 0;
+      gv = Math.sqrt(gv) * w;
+      a.gn.gain.setTargetAtTime(gv, t, k);
+      if (gv > 0) a.src.playbackRate.setTargetAtTime(rpm / a.rpm, t, 0.01);
+    }
+  }
+  const v = Math.abs(car.v);
+  audio.squeal.gn.gain.setTargetAtTime(clamp((car.slip - 0.75) * 1.4, 0, 0.35) * clamp(v / 8, 0, 1), t, 0.05);
+  audio.squeal.fl.frequency.setTargetAtTime(900 + 300 * clamp(car.slip - 0.8, 0, 1), t, 0.1);
+  audio.wind.gn.gain.setTargetAtTime(clamp(v / 70, 0, 1) ** 2 * 0.35, t, 0.1);
+  audio.road.gn.gain.setTargetAtTime(clamp(v / 50, 0, 1) * (Math.abs(car.x) > ROAD_HALF ? 0.6 : 0.12), t, 0.1);
+}
+
+// ---------- 物理 ----------
+const G = 9.81;
+function physics(dt) {
+  // 入力
+  let thr = input.thr, brk = input.brk;
+  if (keys["ArrowUp"] || keys["w"]) thr = 1;
+  if (keys["ArrowDown"] || keys["s"]) brk = 1;
+  let steer = wheel.angle / 180;
+  if (keys["ArrowLeft"]) wheel.angle = Math.max(-180, wheel.angle - 300 * dt);
+  else if (keys["ArrowRight"]) wheel.angle = Math.min(180, wheel.angle + 300 * dt);
+  else if (wheel.pid === null) wheel.angle *= Math.pow(0.0005, dt);   // 離すとセンターへ戻る
+  steer = wheel.angle / 180;
+  input.steer = steer;
+
+  const v = car.v, av = Math.abs(v);
+  const off = Math.abs(car.x) > ROAD_HALF + CURB;
+  const mu = off ? 0.62 : 1.18;       // 路面のグリップ (芝は滑る)
+  const ratio = CAR.gears[car.gear - 1] * CAR.final;
+  // エンジン回転数 (発進は半クラッチ / トルコン相当で回転を保つ)
+  const wheelRpm = av / CAR.r * ratio * 60 / (2 * Math.PI);
+  const stall = 1500 + 2500 * thr;
+  let rpm = car.gear === 1 ? Math.max(wheelRpm, lerp(CAR.idle, stall, clamp(1 - av / 8, 0, 1))) : Math.max(wheelRpm, CAR.idle);
+  car.rpm = lerp(car.rpm, rpm, clamp(dt * 18, 0, 1));
+  // AT: 自動で変速
+  if (car.auto && car.shiftT <= 0) {
+    const up = thr > 0.6 ? 8700 : 3500 + 4500 * thr;
+    const dn = brk > 0.2 ? 3800 : thr > 0.6 ? 5000 : 2200;
+    if (wheelRpm > up && car.gear < 6) shift(1);
+    else if (car.gear > 1) {
+      const lower = av / CAR.r * CAR.gears[car.gear - 2] * CAR.final * 60 / (2 * Math.PI);
+      if (wheelRpm < dn && lower < 8300) shift(-1);
+    }
+  }
+  if (car.shiftT > 0) car.shiftT -= dt;
+  // 前後の力
+  let Fdrive = 0;
+  if (car.shiftT <= 0 && car.rpm < CAR.redline + 100) Fdrive = thr * torqueAt(car.rpm) * ratio * 0.9 / CAR.r;
+  if (car.rpm > CAR.redline) Fdrive = 0;          // レブリミッター
+  const Fengbrake = thr < 0.05 && av > 1 ? (car.rpm / CAR.redline) * 900 * ratio / 12 : 0;
+  const Ftrac = mu * CAR.mass * G * 0.56;           // 後輪で出せる力
+  const spin = Fdrive > Ftrac;
+  Fdrive = Math.min(Fdrive, Ftrac);
+  const Fbrake = brk * Math.min(1.2, mu) * CAR.mass * G;
+  const drag = 0.5 * 1.2 * 0.66 * v * av;
+  const roll = (off ? 0.12 : 0.015) * CAR.mass * G * Math.sign(v);
+  const k = Math.floor(car.s / T.seg);
+  const slope = (T.h[(k + 1) % N] - T.h[k % N]) / T.seg;
+  let Flon = Fdrive - drag - roll - CAR.mass * G * slope;
+  if (av > 0.3) Flon -= (Fbrake + Fengbrake) * Math.sign(v);
+  else if (brk > 0.05 && thr < 0.05) { car.v = 0; Flon = 0; }
+  let acc = Flon / CAR.mass;
+  // 横: ハンドルを切った分だけ曲がる (タイヤの限界を超えるとアンダー / スキール)
+  const maxDelta = 0.33 / (1 + (av / 28) ** 2 * 1.3);
+  const delta = steer * maxDelta;
+  let yawWant = v * Math.tan(delta) / CAR.L;
+  const lonUse = clamp(Math.abs(acc) / (mu * G), 0, 0.95);
+  const latMax = mu * G * Math.sqrt(1 - lonUse * lonUse) * (1 + av * 0.002);   // 少しだけ空力
+  const latWant = Math.abs(v * yawWant);
+  car.slip = latWant / latMax + (spin ? 0.35 : 0) + (brk > 0.9 && av > 5 ? 0.25 : 0);
+  if (latWant > latMax) yawWant *= latMax / latWant;
+  car.yaw = lerp(car.yaw, yawWant, clamp(dt / 0.09, 0, 1));
+  car.latG = v * car.yaw / G; car.lonG = acc / G;
+  // 位置
+  const kc = curvAt(k);
+  car.psi += (car.yaw - v * kc * Math.cos(car.psi) / (1 - car.x * kc)) * dt;
+  car.psi = clamp(car.psi, -1.2, 1.2);
+  car.v += acc * dt;
+  const ds = v * Math.cos(car.psi) * dt / (1 - car.x * kc);
+  car.s += ds; car.travelled += ds;
+  car.x += v * Math.sin(car.psi) * dt;
+  // ガードレール
+  const lim = BARRIER - 0.9;
+  if (Math.abs(car.x) > lim) {
+    car.x = Math.sign(car.x) * lim;
+    const hit = Math.abs(Math.sin(car.psi));
+    if (Math.sign(car.psi) === Math.sign(car.x)) {    // 壁に向かっているときだけ: 当たった角度に応じて減速し、壁沿いに向きを直す
+      car.v *= clamp(1 - hit * 1.6, 0.35, 0.97);
+      car.psi = -Math.sign(car.x) * 0.02; car.yaw = 0; car.hitT = 0.3 * clamp(hit * 4, 0.2, 1);
+    }
+  }
+  if (car.hitT > 0) car.hitT -= dt;
+  // ラップ
+  if (car.s >= LEN) {
+    car.s -= LEN;
+    const now = performance.now() / 1000;
+    if (car.lapStart !== null) {
+      car.lastLap = now - car.lapStart;
+      if (car.best === null || car.lastLap < car.best) car.best = car.lastLap;
+    }
+    car.lapStart = now; car.lap++;
+  }
+  if (car.s < 0) car.s += LEN;
+  if (car.lapStart === null && car.v > 0.5) car.lapStart = performance.now() / 1000;
+}
+
+// ---------- 描画 (疑似 3D の道路) ----------
+const SKY1 = "#5b8fd1", SKY2 = "#bcd6ee", FOG = [178, 200, 214];
+function fogc(rgb, z) {
+  const f = clamp(z / 900, 0, 1) ** 1.3;
+  return `rgb(${Math.round(lerp(rgb[0], FOG[0], f))},${Math.round(lerp(rgb[1], FOG[1], f))},${Math.round(lerp(rgb[2], FOG[2], f))})`;
+}
+function treeHash(i) { let x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); }
+const DRAW = 170;
+const P = new Array(DRAW + 2);
+function render() {
+  const horizon = H * 0.42 - car.lonG * H * 0.01;
+  const f = W * 0.62;
+  // 空・遠くの山
+  const sky = g.createLinearGradient(0, 0, 0, horizon);
+  sky.addColorStop(0, SKY1); sky.addColorStop(1, SKY2);
+  g.fillStyle = sky; g.fillRect(0, 0, W, horizon + 2);
+  // 進行方向で山が横に流れる
+  let headAbs = 0; { const k = Math.floor(car.s / T.seg); headAbs = mapHead[k] + car.psi; }
+  g.fillStyle = "#6f8fa0";
+  g.beginPath(); g.moveTo(0, horizon);
+  for (let x = 0; x <= W; x += W / 40) {
+    const a = headAbs + (x / W - 0.5) * 1.6;
+    const y = horizon - H * (0.05 + 0.04 * Math.sin(a * 3) + 0.03 * Math.sin(a * 7 + 1));
+    g.lineTo(x, y);
+  }
+  g.lineTo(W, horizon); g.fill();
+  g.fillStyle = "#4f7350";
+  g.beginPath(); g.moveTo(0, horizon);
+  for (let x = 0; x <= W; x += W / 40) {
+    const a = headAbs + (x / W - 0.5) * 1.6;
+    g.lineTo(x, horizon - H * (0.02 + 0.02 * Math.sin(a * 5 + 2) + 0.012 * Math.sin(a * 13)));
+  }
+  g.lineTo(W, horizon); g.fill();
+  g.fillStyle = fogc([60, 110, 50], 900); g.fillRect(0, horizon, W, H - horizon);
+
+  // 車から見た道の点を並べる (カメラは運転席)
+  const camH = view === 0 ? 1.15 : 3.2, back = view === 0 ? 0 : 7;
+  const k0 = Math.floor(car.s / T.seg), frac = car.s / T.seg - k0;
+  const camY = hAt(car.s) + camH;
+  let a = -car.psi;
+  let X = -car.x * Math.cos(car.psi), Z = -car.x * Math.sin(car.psi) + back;
+  let step = (1 - frac) * T.seg, idx = k0;
+  for (let j = 0; j <= DRAW; j++) {
+    const s = (idx + (j === 0 ? frac : 0)) * T.seg;
+    P[j] = { X, Z, Y: j === 0 ? hAt(car.s) : T.h[idx % N], a, i: idx };
+    a += curvAt(idx) * step;
+    X += Math.sin(a) * step; Z += Math.cos(a) * step;
+    idx++; step = T.seg;
+  }
+  const proj = (x, y, z) => [W / 2 + x * f / z, horizon - (y - camY) * f / z];
+  // 遠くから順に塗る (近いものが上に重なる)
+  for (let j = DRAW - 1; j >= 0; j--) {
+    const p0 = P[j], p1 = P[j + 1];
+    if (p1.Z < 0.6) continue;
+    const z0 = Math.max(p0.Z, 0.6), z1 = p1.Z;
+    const n0x = Math.cos(p0.a), n0z = -Math.sin(p0.a), n1x = Math.cos(p1.a), n1z = -Math.sin(p1.a);
+    const E = (p, nx, nz, off, y = 0) => {
+      const zz = Math.max(p.Z + nz * off, 0.6);
+      return proj(p.X + nx * off, p.Y + y, zz);
+    };
+    const quad = (o0, o1, col, z, y = 0) => {
+      const A = E(p0, n0x, n0z, o0, y), B = E(p0, n0x, n0z, o1, y), C = E(p1, n1x, n1z, o1, y), D = E(p1, n1x, n1z, o0, y);
+      g.fillStyle = fogc(col, z);
+      g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.lineTo(C[0], C[1]); g.lineTo(D[0], D[1]); g.fill();
+    };
+    const alt = (p0.i >> 1) & 1, z = z1;
+    // 芝
+    const sy0 = proj(0, p0.Y, z0)[1], sy1 = proj(0, p1.Y, z1)[1];
+    g.fillStyle = fogc(alt ? [70, 128, 52] : [62, 118, 46], z);
+    g.fillRect(0, Math.min(sy0, sy1) - 1, W, Math.abs(sy0 - sy1) + 2);
+    // 路肩 (赤白の縁石)・道路・白線
+    quad(-ROAD_HALF - CURB, -ROAD_HALF, alt ? [200, 40, 40] : [235, 235, 235], z);
+    quad(ROAD_HALF, ROAD_HALF + CURB, alt ? [200, 40, 40] : [235, 235, 235], z);
+    quad(-ROAD_HALF, ROAD_HALF, alt ? [92, 94, 98] : [86, 88, 92], z);
+    quad(-ROAD_HALF + 0.15, -ROAD_HALF + 0.3, [225, 225, 225], z);
+    quad(ROAD_HALF - 0.3, ROAD_HALF - 0.15, [225, 225, 225], z);
+    if ((p0.i & 3) < 2) quad(-0.08, 0.08, [230, 230, 230], z);
+    // ガードレール
+    if (z < 450) for (const sd of [-1, 1]) {
+      const o = sd * BARRIER;
+      const A = E(p0, n0x, n0z, o, 0.35), B = E(p0, n0x, n0z, o, 0.75), C = E(p1, n1x, n1z, o, 0.75), D = E(p1, n1x, n1z, o, 0.35);
+      g.fillStyle = fogc([200, 205, 210], z);
+      g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.lineTo(C[0], C[1]); g.lineTo(D[0], D[1]); g.fill();
+    }
+    // 木
+    if ((p0.i % 3) === 0 && z < 700) for (const sd of [-1, 1]) {
+      const hsh = treeHash(p0.i * 2 + (sd > 0 ? 1 : 0));
+      if (hsh < 0.25) continue;
+      const o = sd * (BARRIER + 3 + hsh * 14);
+      const zz = p0.Z + n0z * o; if (zz < 2) continue;
+      const [tx, ty] = proj(p0.X + n0x * o, p0.Y, zz);
+      const sc = f / zz, th = (7 + hsh * 6) * sc, tw = (2.2 + hsh) * sc;
+      g.fillStyle = fogc([80, 60, 40], zz); g.fillRect(tx - tw * 0.08, ty - th * 0.25, tw * 0.16, th * 0.25);
+      g.fillStyle = fogc(hsh > 0.6 ? [34, 84, 40] : [44, 98, 46], zz);
+      g.beginPath(); g.moveTo(tx, ty - th); g.lineTo(tx + tw, ty - th * 0.2); g.lineTo(tx - tw, ty - th * 0.2); g.fill();
+    }
+  }
+  // 自分の車
+  if (view === 0) drawHood(); else drawCarRear(f, horizon, camY);
+}
+function drawHood() {
+  // 運転席から見えるボンネット (銀色)
+  const y = H * 0.86, sway = car.latG * W * 0.004;
+  g.fillStyle = "#9aa3ab";
+  g.beginPath(); g.moveTo(W * 0.12 + sway, H); g.quadraticCurveTo(W * 0.5 + sway, y - H * 0.05, W * 0.88 + sway, H); g.fill();
+  g.fillStyle = "#c3cad0";
+  g.beginPath(); g.moveTo(W * 0.3 + sway, H); g.quadraticCurveTo(W * 0.5 + sway, y - H * 0.025, W * 0.7 + sway, H); g.fill();
+  g.fillStyle = "#151515"; g.fillRect(0, 0, W, H * 0.035);   // ルーフの縁
+}
+function drawCarRear(f, horizon, camY) {
+  const z = 7, sc = f / z, cx = W / 2 + car.yaw * W * 0.02, base = horizon - (hAt(car.s) - camY) * sc;
+  const w = 1.75 * sc, h = 1.2 * sc, roll = clamp(-car.latG * 0.04, -0.08, 0.08);
+  g.save(); g.translate(cx, base); g.rotate(roll);
+  g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(-w * 0.55, -h * 0.06, w * 1.1, h * 0.12);
+  g.fillStyle = "#111"; g.fillRect(-w * 0.48, -h * 0.32, w * 0.2, h * 0.32); g.fillRect(w * 0.28, -h * 0.32, w * 0.2, h * 0.32);
+  g.fillStyle = "#b8c0c8"; g.beginPath();
+  g.moveTo(-w * 0.5, -h * 0.18); g.lineTo(-w * 0.5, -h * 0.62); g.lineTo(-w * 0.3, -h * 0.75); g.lineTo(w * 0.3, -h * 0.75); g.lineTo(w * 0.5, -h * 0.62); g.lineTo(w * 0.5, -h * 0.18); g.fill();
+  g.fillStyle = "#222"; g.beginPath(); g.moveTo(-w * 0.28, -h * 0.75); g.lineTo(-w * 0.2, -h * 1.0); g.lineTo(w * 0.2, -h * 1.0); g.lineTo(w * 0.28, -h * 0.75); g.fill();
+  const lit = input.brk > 0.05 ? "#ff2a2a" : "#8a1010";
+  g.fillStyle = lit; g.fillRect(-w * 0.47, -h * 0.6, w * 0.22, h * 0.1); g.fillRect(w * 0.25, -h * 0.6, w * 0.22, h * 0.1);
+  g.fillStyle = "#ddd"; g.fillRect(-w * 0.1, -h * 0.42, w * 0.2, h * 0.08);
+  g.restore();
+}
+let mapHead = null;
+
+// ---------- HUD とタッチ操作の表示 ----------
+function fmt(t) { if (t === null || t === undefined) return "--:--.---"; const m = Math.floor(t / 60), s = t - m * 60; return m + ":" + (s < 10 ? "0" : "") + s.toFixed(3); }
+function btn(r, label, on) {
+  g.fillStyle = on ? "rgba(255,255,255,0.45)" : "rgba(20,20,20,0.45)"; g.strokeStyle = "rgba(255,255,255,0.7)"; g.lineWidth = 2 * DPR;
+  g.beginPath(); g.roundRect ? g.roundRect(r.x, r.y, r.w, r.h, 8 * DPR) : g.rect(r.x, r.y, r.w, r.h); g.fill(); g.stroke();
+  g.fillStyle = "#fff"; g.font = `bold ${Math.round(r.h * 0.42)}px sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
+}
+function hud() {
+  const L = layout(), u = L.u;
+  g.textBaseline = "alphabetic";
+  // 速度・ギア・回転計
+  const kmh = Math.abs(car.v) * 3.6;
+  const cx = W / 2, by = H - u * 2;
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(cx - u * 16, by - u * 13, u * 32, u * 13.5);
+  const rw = u * 28, rx = cx - rw / 2, ry = by - u * 12;
+  const fr = clamp(car.rpm / 10000, 0, 1);
+  g.fillStyle = "#333"; g.fillRect(rx, ry, rw, u * 2.2);
+  g.fillStyle = car.rpm > 8500 ? "#ff3030" : car.rpm > 6000 ? "#ffd030" : "#40e070";
+  g.fillRect(rx, ry, rw * fr, u * 2.2);
+  g.fillStyle = "rgba(255,0,0,0.5)"; g.fillRect(rx + rw * 0.9, ry, rw * 0.1, u * 2.2);
+  g.fillStyle = "#fff"; g.textAlign = "center";
+  g.font = `bold ${Math.round(u * 6.5)}px sans-serif`; g.fillText(Math.round(kmh), cx - u * 4, by - u * 1.5);
+  g.font = `bold ${Math.round(u * 2.2)}px sans-serif`; g.fillText("km/h", cx - u * 4, by - u * 0.1 + u * 0.0);
+  g.font = `bold ${Math.round(u * 6.5)}px sans-serif`; g.fillStyle = "#7fd8ff"; g.fillText(car.gear, cx + u * 9, by - u * 1.5);
+  g.font = `bold ${Math.round(u * 2)}px sans-serif`; g.fillText(car.auto ? "AT" : "MT", cx + u * 9, by - u * 0.1);
+  g.fillStyle = "#ccc"; g.font = `${Math.round(u * 1.8)}px sans-serif`; g.fillText(Math.round(car.rpm) + " rpm", cx + u * 12, ry - u * 0.6);
+  // ラップ・区間
+  g.textAlign = "left"; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(u * 2, u * 8, u * 25, u * 12.5);
+  g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 2.6)}px monospace`;
+  const now = performance.now() / 1000;
+  g.fillText("LAP  " + fmt(car.lapStart === null ? 0 : now - car.lapStart), u * 3, u * 11);
+  g.fillText("LAST " + fmt(car.lastLap), u * 3, u * 14);
+  g.fillText("BEST " + fmt(car.best), u * 3, u * 17);
+  g.font = `bold ${Math.round(u * 2.2)}px sans-serif`; g.fillStyle = "#ffe080";
+  g.fillText(sectionAt(car.s) + "   " + (car.s / 1000).toFixed(2) + " / " + (LEN / 1000).toFixed(1) + " km", u * 3, u * 19.4);
+  // ミニマップ
+  const mw = u * 20, mh = H * 0.32, mx = W - mw - u * 2, my = u * 2;
+  g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(mx, my, mw, mh);
+  const sc = Math.min((mw - u * 2) / (mapBox.x1 - mapBox.x0), (mh - u * 2) / (mapBox.y1 - mapBox.y0));
+  const ox = mx + (mw - (mapBox.x1 - mapBox.x0) * sc) / 2, oy = my + (mh - (mapBox.y1 - mapBox.y0) * sc) / 2;
+  g.strokeStyle = "#ddd"; g.lineWidth = 2 * DPR; g.beginPath();
+  for (let i = 0; i < N; i += 8) { const [px, py] = mapPts[i]; const X = ox + (px - mapBox.x0) * sc, Y = oy + (py - mapBox.y0) * sc; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }
+  g.closePath(); g.stroke();
+  const [cpx, cpy] = mapPts[Math.floor(car.s / T.seg) % N];
+  g.fillStyle = "#ff3030"; g.beginPath(); g.arc(ox + (cpx - mapBox.x0) * sc, oy + (cpy - mapBox.y0) * sc, 4 * DPR, 0, 7); g.fill();
+  // ボタン
+  btn(L.reset, "RESET"); btn(L.view, "VIEW"); btn(L.snd, muted ? "SOUND✕" : "SOUND");
+  btn(L.up, "▲"); btn(L.dn, "▼"); btn(L.at, "AT", car.auto);
+  // アクセル・ブレーキのバー
+  for (const [r, v, col, lb] of [[L.acc, input.thr, "#30d060", "ACC"], [L.brk, input.brk, "#e04040", "BRK"]]) {
+    g.fillStyle = "rgba(20,20,20,0.45)"; g.fillRect(r.x, r.y, r.w, r.h);
+    g.fillStyle = col; g.fillRect(r.x, r.y + r.h * (1 - v), r.w, r.h * v);
+    g.strokeStyle = "rgba(255,255,255,0.8)"; g.lineWidth = 2 * DPR; g.strokeRect(r.x, r.y, r.w, r.h);
+    g.fillStyle = "#fff"; g.textAlign = "center"; g.font = `bold ${Math.round(u * 2.4)}px sans-serif`; g.fillText(lb, r.x + r.w / 2, r.y - u);
+  }
+  // ハンドル
+  const wl = L.wheel; g.save(); g.translate(wl.x, wl.y); g.rotate(wheel.angle * Math.PI / 180);
+  g.strokeStyle = wheel.pid !== null ? "rgba(255,255,255,0.95)" : "rgba(230,230,230,0.75)"; g.lineWidth = wl.r * 0.16;
+  g.beginPath(); g.arc(0, 0, wl.r, 0, 7); g.stroke();
+  g.lineWidth = wl.r * 0.12;
+  for (const ang of [-90, 30, 150]) { const rad = ang * Math.PI / 180; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(rad) * wl.r, Math.sin(rad) * wl.r); g.stroke(); }
+  g.fillStyle = "#e03030"; g.fillRect(-wl.r * 0.08, -wl.r * 1.08, wl.r * 0.16, wl.r * 0.18);
+  g.fillStyle = "rgba(230,230,230,0.85)"; g.beginPath(); g.arc(0, 0, wl.r * 0.2, 0, 7); g.fill();
+  g.restore();
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.font = `bold ${Math.round(u * 2.2)}px sans-serif`;
+  g.fillText((wheel.angle > 0 ? "+" : "") + Math.round(wheel.angle) + "°", wl.x, wl.y + wl.r * 0.55);
+  if (car.hitT > 0) { g.fillStyle = `rgba(255,255,255,${car.hitT})`; g.fillRect(0, 0, W, H); }
+}
+
+// ---------- 起動 ----------
+let loadErr = null;
+function titleScreen() {
+  g.fillStyle = "#0d1b2a"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+  const u = Math.min(W, H * 2) / 100;
+  g.font = `bold ${Math.round(u * 5)}px sans-serif`; g.fillText("DRIVING SIMULATOR", W / 2, H * 0.3);
+  g.font = `${Math.round(u * 2.6)}px sans-serif`; g.fillStyle = "#9cc";
+  g.fillText("NORDSCHLEIFE 20.8km  ×  HONDA S2000 (AP1)", W / 2, H * 0.42);
+  g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
+  g.fillText(loadErr ? "読み込みエラー: " + loadErr : T ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.62);
+  g.font = `${Math.round(u * 2)}px sans-serif`; g.fillStyle = "#aaa";
+  g.fillText("左下のハンドルを指で回す (±180°) / 右下のバー: アクセル・ブレーキ", W / 2, H * 0.78);
+}
+let startPending = false;
+function start() {
+  if (started || !T || startPending) return;
+  startPending = true;
+  initAudio().catch(() => {});
+  resetCar(0); started = true;
+}
+let last = performance.now(), acc = 0;
+function frame(now) {
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!started) titleScreen();
+  else {
+    acc += dt; const h = 1 / 120;
+    while (acc >= h) { physics(h); acc -= h; }
+    updateAudio(dt);
+    render(); hud();
+  }
+  requestAnimationFrame(frame);
+}
+fetch("nord.json").then(r => r.json()).then(d => {
+  T = d; N = T.curv.length; LEN = N * T.seg; buildMap();
+  mapHead = new Float32Array(N); let a = 0; for (let i = 0; i < N; i++) { mapHead[i] = a; a += T.curv[i] * T.seg; }
+}).catch(e => { loadErr = String(e); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
