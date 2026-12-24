@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-24d";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-24e";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -367,7 +367,7 @@ function physics(dt) {
 
   const v = car.v, av = Math.abs(v);
   const off = Math.abs(car.x) > ROAD_HALF + CURB;
-  const mu = (off ? 0.62 : 1.25) * CAR.grip;       // 路面のグリップ (芝は滑る)
+  const mu = (off ? 0.66 : 1.32) * CAR.grip;       // 路面のグリップ (芝は滑る)
   const ratio = CAR.gears[car.gear - 1] * CAR.final;
   // エンジン回転数 (発進は半クラッチ / トルコン相当で回転を保つ)
   const wheelRpm = av / CAR.r * ratio * 60 / (2 * Math.PI);
@@ -407,8 +407,8 @@ function physics(dt) {
   if (TRANS === "MT" && car.shiftT > 0) Fdrive = 0;
   // トラクションコントロール (TCS): 駆動輪が空転したり、横滑りが大きくなったらアクセルを絞る
   const betaNow = Math.abs(Math.atan2(car.vy || 0, Math.max(Math.abs(car.v), 1)));
-  car.tcs = (car.rslip + car.fslip > 0.05) || betaNow > 0.07;
-  if (car.tcs && av > 3) Fdrive *= clamp(1 - (car.rslip + car.fslip) * 2.5 - Math.max(0, betaNow - 0.07) * 6, 0.2, 1);
+  car.tcs = (car.rslip + car.fslip > 0.03) || betaNow > 0.05;
+  if (car.tcs && av > 3) Fdrive *= clamp(1 - (car.rslip + car.fslip) * 3.5 - Math.max(0, betaNow - 0.05) * 8, 0.15, 1);
   const Feb = thr < 0.05 && av > 1 ? (car.rpm / CAR.redline) * 0.72 * m * ratio / 12 : 0;   // エンジンブレーキ (駆動輪)
   // 前後の駆動配分: FR/MR は後ろ、FF は前、4WD は車ごと (R32 はアテーサ: 後ろが滑ると前へ)
   let rearShare = CAR.drive === "FF" ? 0 : CAR.drive === "4WD" ? (CAR.key === "gc8" ? 0.5 : 0.65) : 1;
@@ -457,7 +457,7 @@ function physics(dt) {
   let delta = steer * maxDelta;
   if (av > 4) {
     const kin = Math.atan2(vy + a * r, Math.abs(vx)), pkA = 0.105 * Math.pow(Fzf / (Fz0 * 2), 0.35);
-    delta = clamp(delta, kin - pkA * 1.25, kin + pkA * 1.25);
+    delta = clamp(delta, kin - pkA * 1.0, kin + pkA * 1.0);
   }
   const tire = (alpha, cap, capX, Fx, Fz, C, E, spin) => {
     const D = cap * Math.sqrt(Math.max(0.03, 1 - (Fx / capX) ** 2)) * (1 - 0.45 * spin);   // 摩擦円 (楕円) + 空転中は横が抜ける
@@ -472,7 +472,7 @@ function physics(dt) {
   if (av > 2.5) {
     const af = delta - Math.atan2(vy + a * r, Math.abs(vx)), ar = -Math.atan2(vy - b * r, Math.abs(vx));
     // 前: ピークを過ぎるとはっきり落ちる (アンダーで押し出される)。後: なだらか (急に巻かない)
-    const tf = tire(af, AF.cap, capXf, Fxf, Fzf, 1.55, -0.6, car.spinF), tr = tire(ar, AR.cap * 1.08, capXr, Fxr, Fzr, 1.3, -0.1, car.spinR);
+    const tf = tire(af, AF.cap, capXf, Fxf, Fzf, 1.55, -0.6, car.spinF), tr = tire(ar, AR.cap * 1.18, capXr, Fxr, Fzr, 1.25, 0, car.spinR * 0.6);
     // タイヤの横の力は、転がりながら少しずつ立ち上がる (緩和長 0.4m)
     const rel = clamp(av * dt / 0.4, 0, 1);
     car.fyf = (car.fyf || 0) + (tf - (car.fyf || 0)) * rel; car.fyr = (car.fyr || 0) + (tr - (car.fyr || 0)) * rel;
@@ -485,7 +485,9 @@ function physics(dt) {
     rdot = (a * (Fyf * Math.cos(delta) + Fxf * Math.sin(delta)) - b * Fyr) / Iz;
     // 横滑り防止 (ESC): お尻が大きく流れたら、外側のブレーキをつまんで車の向きを戻す
     const beta = Math.atan2(vy, Math.abs(vx));
-    if (Math.abs(beta) > 0.07) rdot += Math.sign(beta) * (Math.abs(beta) - 0.07) * 9 * Math.min(1, av / 15);
+    if (Math.abs(beta) > 0.04) rdot += Math.sign(beta) * (Math.abs(beta) - 0.04) * 16 * Math.min(1, av / 15);
+    // ヨーの出すぎも抑える (アクセルオフで急に巻かない)
+    const rMax = Math.abs(ay) / Math.max(av, 3) * 1.15 + 0.05; if (Math.abs(r) > rMax) rdot -= Math.sign(r) * (Math.abs(r) - rMax) * 8;
     // 音用: 軸ごとの「限界の何割か」と、外輪にかかる荷重
     const pk = Fz => 0.105 * Math.pow(Fz / (Fz0 * 2), 0.35);   // 荷重が大きいほどピークの滑り角が大きい
     car.uF = Math.abs(af) / pk(Fzf) + car.spinF; car.uR = Math.abs(ar) / pk(Fzr) + car.spinR;
@@ -883,6 +885,22 @@ function hud() {
 
 // ---------- メニュー (タイトル → コース → 車) ----------
 let loadErr = null, menu = "title", menuRects = [], menuPage = 0;
+function carStats(c) {
+  if (c._st) return c._st;
+  const ps = maxPS(c), nm = Math.round(Math.max(...c.torque.map(([r, t]) => t))), pt = Math.round(ps / c.mass * 1000);
+  // ホイールスピン: 1速の駆動力 ÷ 駆動輪に乗る重さ × 摩擦
+  const wr = c.drive === "FF" ? c.fw : c.drive === "4WD" ? 1 : 1 - c.fw + 0.06;   // 加速で後ろに荷重が移るぶん
+  const ratio = nm * c.gears[0] * c.final * 0.9 / (c.r || 0.32) / (c.mass * 9.8 * wr * 1.25 * c.grip);
+  const spin = clamp((ratio - 0.4) / 1.2, 0, 1);
+  const spinTx = spin > 0.75 ? "かなり" : spin > 0.5 ? "しやすい" : spin > 0.25 ? "ふつう" : "しにくい";
+  const grip = clamp((c.grip - 0.85) / 0.35, 0, 1), gripTx = c.grip >= 1.1 ? "高い" : c.grip >= 0.98 ? "ふつう" : "低め";
+  const tb = c.turbo, lag = tb ? clamp(1 - (tb.lag - 0.3) / 0.6, 0, 1) : 1;
+  const turboTx = tb ? (tb.spool_full > 4500 || tb.lag > 0.6 ? "遅め (ドカン)" : tb.lag < 0.4 ? "すぐ効く" : "ふつう") + " " + Math.round(tb.spool_full / 100) / 10 + "k" : "NA (即答)";
+  const char = { FF: spin > 0.5 ? "立ち上がりで前輪が空転しがち、アンダー寄り" : "安定、アンダー寄りで扱いやすい",
+    FR: spin > 0.5 ? "踏みすぎるとお尻が出る、ドリフト向き" : "素直に曲がる、アクセルで向きを変えられる",
+    MR: "鼻先が軽くよく曲がる、限界の先は鋭い", "4WD": spin > 0.6 ? "パワーを路面に伝える、加速が強い" : "安定して踏める、雨にも強い" }[c.drive] || "";
+  return (c._st = { ps, nm, pt, spin, spinTx, grip, gripTx, lag, turboTx, char });
+}
 const maxPS = c => Math.round(Math.max(...c.torque.map(([r, t]) => t * r)) / 9549 * 1.36);
 function setCourse(c) {
   T = c; N = T.curv.length; LEN = N * T.seg; buildMap();
@@ -1021,21 +1039,28 @@ function menuScreen() {
       g.fillStyle = "#c8a564"; g.font = `${Math.round(u * 2.2)}px sans-serif`;
       g.fillText((sel.curv.length * sel.seg / 1000).toFixed(1) + " km  ・  " + (STYLE_JP[sel.style] || "") + "  ・  高低差 " + Math.round(hmax - hmin) + " m", px + pw / 2, py + ph - u * 3);
     } else {
-      const lk = LOOK[sel.key] || look(), cx = px + pw / 2, cy = py + ph * 0.47, cw = pw * 0.32 * lk.w / 1.8, ch = cw * lk.h / lk.w * 0.9;
+      const st = carStats(sel);
+      g.textAlign = "center"; g.fillStyle = "#c8a564"; g.font = `${Math.round(u * 1.8)}px sans-serif`;
+      g.fillText(sel.drive + " ・ " + sel.gears.length + "速" + (sel.turbo ? " ・ ターボ" : " ・ NA") + " ・ " + st.char, px + pw / 2, py + u * 5.6);
+      // 車 (左側に小さく)
+      const lk = LOOK[sel.key] || look(), cx = px + pw * 0.2, cy = py + ph * 0.5, cw = pw * 0.3 * lk.w / 1.9, ch = cw * lk.h / lk.w * 0.9;
       g.fillStyle = "rgba(0,0,0,0.4)"; g.beginPath(); g.ellipse(cx, cy + ch * 0.5, cw * 0.62, ch * 0.08, 0, 0, 7); g.fill();
       g.fillStyle = "#111"; g.fillRect(cx - cw * 0.49, cy + ch * 0.2, cw * 0.2, ch * 0.3); g.fillRect(cx + cw * 0.29, cy + ch * 0.2, cw * 0.2, ch * 0.3);
-      g.fillStyle = lk.col; g.beginPath(); g.roundRect ? g.roundRect(cx - cw / 2, cy - ch * 0.05, cw, ch * 0.5, ch * 0.08) : g.rect(cx - cw / 2, cy - ch * 0.05, cw, ch * 0.5); g.fill();
+      g.fillStyle = lk.col; g.fillRect(cx - cw / 2, cy - ch * 0.05, cw, ch * 0.5);
       g.beginPath(); g.moveTo(cx - cw * 0.4, cy); g.lineTo(cx - cw * 0.3, cy - ch * 0.45); g.lineTo(cx + cw * 0.3, cy - ch * 0.45); g.lineTo(cx + cw * 0.4, cy); g.fill();
       g.fillStyle = "#223"; g.beginPath(); g.moveTo(cx - cw * 0.33, cy - ch * 0.03); g.lineTo(cx - cw * 0.26, cy - ch * 0.38); g.lineTo(cx + cw * 0.26, cy - ch * 0.38); g.lineTo(cx + cw * 0.33, cy - ch * 0.03); g.fill();
       g.fillStyle = "#e22"; g.fillRect(cx - cw * 0.46, cy + ch * 0.06, cw * 0.18, ch * 0.08); g.fillRect(cx + cw * 0.28, cy + ch * 0.06, cw * 0.18, ch * 0.08);
       if (lk.wing === "big") { g.fillStyle = "#222"; g.fillRect(cx - cw * 0.46, cy - ch * 0.12, cw * 0.92, ch * 0.06); }
-      // 数値バー
-      const ps = maxPS(sel), pt = ps / sel.mass * 1000, rows2 = [["馬力", ps + " PS", ps / 800], ["重さ", sel.mass + " kg", sel.mass / 2000], ["パワー比", Math.round(pt) + " PS/t", pt / 500]];
-      g.textAlign = "left"; g.font = `${Math.round(u * 2)}px sans-serif`;
-      rows2.forEach(([k, v, f], i) => { const yy = py + ph * 0.72 + i * u * 3; g.fillStyle = "#ccc"; g.fillText(k, px + u * 2, yy);
-        g.fillStyle = "#2a2a30"; g.fillRect(px + pw * 0.34, yy - u * 0.7, pw * 0.4, u * 1.4); g.fillStyle = "#c8a564"; g.fillRect(px + pw * 0.34, yy - u * 0.7, pw * 0.4 * clamp(f, 0.03, 1), u * 1.4);
-        g.fillStyle = "#fff"; g.fillText(v, px + pw * 0.77, yy); });
-      g.textAlign = "center"; g.fillStyle = "#c8a564"; g.fillText(sel.drive + "  ・  " + sel.gears.length + "速" + (sel.turbo ? "  ・  ターボ" : ""), px + pw / 2, py + u * 6);
+      // 数値バー (右側)
+      const rows2 = [["馬力", st.ps + " PS", st.ps / 800], ["トルク", st.nm + " Nm", st.nm / 800], ["重さ", sel.mass + " kg", sel.mass / 2000],
+        ["パワー比", st.pt + " PS/t", st.pt / 500], ["空転しやすさ", st.spinTx, st.spin], ["グリップ", st.gripTx, st.grip],
+        ["ターボの効き", st.turboTx, st.lag]];
+      const rx = px + pw * 0.4, rw = pw * 0.26, rs = (ph - u * 9) / rows2.length;
+      g.font = `${Math.round(Math.min(u * 1.7, rs * 0.62))}px sans-serif`;
+      rows2.forEach(([k, v, f], i) => { const yy = py + u * 8.5 + i * rs; g.textAlign = "left"; g.fillStyle = "#bbb"; g.fillText(k, rx, yy);
+        const bx = rx + pw * 0.22; g.fillStyle = "#2a2a30"; g.fillRect(bx, yy - rs * 0.22, rw, rs * 0.44);
+        g.fillStyle = f > 0.75 && (k === "空転しやすさ") ? "#e0703c" : "#c8a564"; g.fillRect(bx, yy - rs * 0.22, rw * clamp(f, 0.03, 1), rs * 0.44);
+        g.textAlign = "right"; g.fillStyle = "#fff"; g.fillText(v, px + pw - u * 1.2, yy); });
     }
   }
   // 下: 大きなボタン
