@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-25j";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-25k";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -341,23 +341,37 @@ async function initAudio() {
   audio.wind = mk("lowpass", 420, 0.7);
   audio.road = mk("bandpass", 160, 1.2);
 }
-async function loadCarSound(car) {   // 車を選んだら、その車のエンジン音を読む
+// 車の音: 同時に読み込むのは 3 本まで。別の車を選んだら古い読み込みは捨てる。読んだ音は直近 2 台分だけ覚えておく
+//   (iPhone の Safari は、音をたくさん同時に解読するとメモリが足りなくなって固まる)
+const SND_CACHE = new Map();   // 車の key -> { "on_3000": AudioBuffer, ... }
+let sndGen = 0;
+async function loadCarSound(car) {
   const ctx = audio.ctx; if (!ctx) return;
+  const gen = ++sndGen;
   audio.ready = false;
   for (const kind of ["on", "off"]) { for (const a of audio[kind]) if (a) { try { a.src.stop(); } catch (e) {} a.gn.disconnect(); } audio[kind] = []; }
   RPMS = car.snd.slice(); audio.loaded = 0;
-  const jobs = [];
-  for (const kind of ["on", "off"]) for (const rpm of RPMS) jobs.push((async () => {
-    const buf = await audio.load(`${car.key}_${kind}_${rpm}`);
-    if (CAR !== car) return;
-    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-    const gn = ctx.createGain(); gn.gain.value = 0;
-    src.connect(gn); gn.connect(audio.eng); src.start(0);
-    audio[kind][RPMS.indexOf(rpm)] = { src, gn, rpm };
-    audio.loaded++;
-  })());
-  await Promise.all(jobs).catch(() => {});
-  if (CAR === car) audio.ready = true;
+  let bank = SND_CACHE.get(car.key);
+  if (!bank) { bank = {}; SND_CACHE.set(car.key, bank); }
+  SND_CACHE.delete(car.key); SND_CACHE.set(car.key, bank);               // 一番新しい扱いにする
+  while (SND_CACHE.size > 2) SND_CACHE.delete(SND_CACHE.keys().next().value);   // 古い車の音は捨てる
+  const todo = [];
+  for (const kind of ["on", "off"]) for (const rpm of RPMS) todo.push([kind, rpm]);
+  const worker = async () => {
+    while (todo.length) {
+      if (gen !== sndGen) return;                     // もう別の車が選ばれた
+      const [kind, rpm] = todo.shift(), nm = kind + "_" + rpm;
+      try { if (!bank[nm]) bank[nm] = await audio.load(`${car.key}_${kind}_${rpm}`); } catch (e) { continue; }
+      if (gen !== sndGen) return;
+      const src = ctx.createBufferSource(); src.buffer = bank[nm]; src.loop = true;
+      const gn = ctx.createGain(); gn.gain.value = 0;
+      src.connect(gn); gn.connect(audio.eng); src.start(0);
+      audio[kind][RPMS.indexOf(rpm)] = { src, gn, rpm };
+      audio.loaded++;
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  if (gen === sndGen) audio.ready = true;
 }
 function playFx(name, vol, rate) {
   const b = audio.fx && audio.fx[name]; if (!b || !audio.ctx || muted) return;
@@ -470,7 +484,7 @@ function physics(dt) {
   }
   // エンジン回転数 (発進は半クラッチ / トルコン相当で回転を保つ)
   const wheelRpm = Math.max(av, Math.abs(car.wdrv ?? 0) * (av > 2.5 ? 1 : 0)) / CAR.r * ratio * 60 / (2 * Math.PI);   // 駆動輪が空転すると回転が上がる
-  const stall = TRANS === "AT" || TRANS === "CVT" ? 1500 + 2500 * thr : 1200 + 4000 * thr;   // 発進: AT はトルコン、MT/DCT はクラッチをつないでいく回転
+  const stall = Math.min(TRANS === "AT" || TRANS === "CVT" ? 1500 + 2500 * thr : 1200 + 4000 * thr, CAR.redline * 0.62);   // ディーゼル・バスは回転が低い   // 発進: AT はトルコン、MT/DCT はクラッチをつないでいく回転
   let rpm = (car.gear === 1 || (TRANS !== "AT" && TRANS !== "CVT")) ? Math.max(wheelRpm, lerp(CAR.idle, stall, clamp(1 - av / 8, 0, 1))) : Math.max(wheelRpm, CAR.idle);
   if (car.blipT > 0) { car.blipT -= dt; car.rpm = lerp(car.rpm, Math.min(car.blipTo + 150, CAR.redline), clamp(dt * 30, 0, 1)); }
   else car.rpm = lerp(car.rpm, rpm, clamp(dt * (car.lurch > 0 ? 6 : 18), 0, 1));
