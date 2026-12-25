@@ -7576,8 +7576,28 @@ class EngineSound:
         rpms = list(range(self.rpm_min, self.rpm_max + 1, self.rpm_step))
         pygame.mixer.set_num_channels(len(rpms) * 2 + 240)   # エンジン音 + ターボ・スーパーチャージャー・歯車の音 + 効果音
 
+        _t_pump = [time.time(), 0]
+
+        def pump():
+            # 音を作っている間も Windows に「動いている」と伝える (止まったままだと「応答なし」になり、落ちたように見える)
+            _t_pump[1] += 1
+            if time.time() - _t_pump[0] < 0.1:
+                return
+            _t_pump[0] = time.time()
+            try:
+                pygame.event.pump()
+                scr = pygame.display.get_surface()
+                if scr is not None and not MOBILE:
+                    scr.fill((10, 12, 16))
+                    blit_text(scr, "Loading engine sound" + "." * (_t_pump[1] // 8 % 4), pygame.font.Font(None, 40),
+                              (220, 224, 232), center=(scr.get_width() // 2, scr.get_height() // 2))
+                    pygame.display.flip()
+            except Exception:
+                pass
+
         def start(snd):
             # すべてのループを音量 0 で同時に再生しておき、音量だけ切り替える
+            pump()
             ch = snd.play(loops=-1)
             if ch is not None:
                 ch.set_volume(0.0)
@@ -16234,7 +16254,7 @@ async def main():
     loading("sound")
     await asyncio.sleep(0)
     sound = EngineSound()
-    sound.set_engine(settings["engine"], car.eng)
+    sound.set_engine(settings["engine"], car.eng); pygame.event.clear(pygame.KEYDOWN)
     loading("start")
     await asyncio.sleep(0)
     sound.set_bgm(settings["bgm"])
@@ -16274,7 +16294,7 @@ async def main():
                 blit_text(screen, "Updating engine sound...", pygame.font.Font(None, 40), (220, 224, 232),
                           center=(SCREEN_W // 2, SCREEN_H // 2))
                 pygame.display.flip()
-                sound.set_engine(settings["engine"], car.eng)
+                sound.set_engine(settings["engine"], car.eng); pygame.event.clear(pygame.KEYDOWN)
                 sound_dirty = False
                 clock.tick()
             if was_garage and not in_garage and not settings["engine"].startswith("_") \
@@ -16335,7 +16355,7 @@ async def main():
                     r = car_select.handle_key(k, settings)
                     if r == "pick":
                         car, track, race, hud = build()
-                        sound.set_engine(settings["engine"], car.eng)
+                        sound.set_engine(settings["engine"], car.eng); pygame.event.clear(pygame.KEYDOWN)
                         course_select.sync(settings)
                         tab = "courses"
                     elif k == pygame.K_ESCAPE:   # ESC で終了しない (設定画面に戻る)。終了はウィンドウの × で
@@ -16344,7 +16364,7 @@ async def main():
                     r = course_select.handle_key(k, settings)
                     if r == "pick":
                         car, track, race, hud = build()
-                        sound.set_engine(settings["engine"], car.eng)
+                        sound.set_engine(settings["engine"], car.eng); pygame.event.clear(pygame.KEYDOWN)
                         in_garage = False          # 走り出す
                     elif k == pygame.K_ESCAPE:
                         tab = "cars"
@@ -16375,7 +16395,7 @@ async def main():
                     if result:   # 編集中の車を作り直す (音は保存やタブを出たときに作り直す)
                         car, track, race, hud = build()
                         if result in ("saved", "test") or (result == "back" and settings["engine"] != engine_before_builder):
-                            sound.set_engine(settings["engine"], car.eng)
+                            sound.set_engine(settings["engine"], car.eng); pygame.event.clear(pygame.KEYDOWN)
                 elif k == pygame.K_ESCAPE:
                     if in_garage:
                         tab = "cars"
@@ -16407,7 +16427,7 @@ async def main():
                         car.blip_assist = settings["blip"] == "assist"
                     elif changed:  # コース・車・駆動方式が変わったら作り直し
                         car, track, race, hud = build()
-                        sound.set_engine(settings["engine"], car.eng)
+                        sound.set_engine(settings["engine"], car.eng); pygame.event.clear(pygame.KEYDOWN)
                 elif k in keymap["garage"] and not MOBILE:   # デモ版はガレージに戻らない
                     in_garage, tab = True, "garage"
                 elif k in keymap["shift_up"]:
