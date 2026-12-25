@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-25a";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-25b";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -566,6 +566,57 @@ function fogc(rgb, z) {
   const f = clamp(z / 900, 0, 1) ** 1.3;
   return `rgb(${Math.round(lerp(rgb[0], FOG[0], f))},${Math.round(lerp(rgb[1], FOG[1], f))},${Math.round(lerp(rgb[2], FOG[2], f))})`;
 }
+// ===== 絵 (最初に一度だけ描いておく): 木・雲 =====
+const SPR = {};
+function mkCanvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return [c, c.getContext("2d")]; }
+function fogSil(img) {   // 霧の色で塗りつぶした影絵 (遠くの木を霞ませる)
+  const [c, x] = mkCanvas(img.width, img.height); x.drawImage(img, 0, 0); x.globalCompositeOperation = "source-in";
+  x.fillStyle = `rgb(${FOG[0]},${FOG[1]},${FOG[2]})`; x.fillRect(0, 0, c.width, c.height); return c;
+}
+function buildSprites() {
+  const R = (a, b) => a + Math.random() * (b - a);
+  // 杉 (針葉樹): 段になった葉、右が明るく左が暗い
+  const conifer = (snow) => {
+    const [c, x] = mkCanvas(128, 256);
+    x.fillStyle = "#4a3322"; x.fillRect(58, 200, 12, 56);
+    for (let i = 0; i < 7; i++) {
+      const y = 20 + i * 28, hw = 14 + i * 8.5;
+      const gr = x.createLinearGradient(64 - hw, 0, 64 + hw, 0);
+      gr.addColorStop(0, snow ? "#2d4a3a" : "#173a22"); gr.addColorStop(0.55, snow ? "#3d6450" : "#2a5a32"); gr.addColorStop(1, snow ? "#4d7a60" : "#3c7440");
+      x.fillStyle = gr; x.beginPath(); x.moveTo(64, y - 18); x.lineTo(64 + hw, y + 34); x.lineTo(64 - hw, y + 34); x.fill();
+      if (snow) { x.fillStyle = "#eef3f8"; x.beginPath(); x.moveTo(64, y - 18); x.lineTo(64 + hw * 0.55, y + 12); x.lineTo(64 - hw * 0.5, y + 14); x.fill(); }
+    }
+    return c;
+  };
+  // 広葉樹: 丸い葉の塊をいくつも重ねる
+  const broad = (base) => {
+    const [c, x] = mkCanvas(160, 200);
+    x.fillStyle = "#4e3826"; x.fillRect(74, 120, 12, 80);
+    for (let i = 0; i < 26; i++) {
+      const bx = R(30, 130), by = R(20, 125), r = R(16, 30);
+      const gr = x.createRadialGradient(bx + r * 0.35, by - r * 0.35, r * 0.1, bx, by, r);
+      gr.addColorStop(0, `rgb(${base[0] + 40},${base[1] + 45},${base[2] + 20})`); gr.addColorStop(1, `rgb(${base[0] - 10},${base[1] - 15},${base[2] - 8})`);
+      x.fillStyle = gr; x.beginPath(); x.arc(bx, by, r, 0, 7); x.fill();
+    }
+    return c;
+  };
+  SPR.trees = { pine: conifer(false), snow: conifer(true), broad1: broad([52, 110, 50]), broad2: broad([70, 118, 44]), autumn: broad([170, 90, 40]) };
+  SPR.fog = {}; for (const k in SPR.trees) SPR.fog[k] = fogSil(SPR.trees[k]);
+  // 雲: 横に長い帯にばらまいておき、向きに合わせてずらして描く
+  const [cc, cx] = mkCanvas(2048, 256);
+  for (let i = 0; i < 26; i++) {
+    const x0 = R(0, 2048), y0 = R(40, 190), n = 6 + (Math.random() * 6 | 0), sw = R(80, 220);
+    for (let k = 0; k < n; k++) {
+      const bx = x0 + R(-sw / 2, sw / 2), by = y0 + R(-14, 10), r = R(18, 44) * (1 - Math.abs(bx - x0) / sw);
+      for (const dx of [0, -2048, 2048]) {
+        const gr = cx.createRadialGradient(bx + dx, by - r * 0.3, 0, bx + dx, by, r);
+        gr.addColorStop(0, "rgba(255,255,255,0.85)"); gr.addColorStop(0.7, "rgba(245,248,252,0.45)"); gr.addColorStop(1, "rgba(235,240,248,0)");
+        cx.fillStyle = gr; cx.beginPath(); cx.arc(bx + dx, by, Math.max(r, 4), 0, 7); cx.fill();
+      }
+    }
+  }
+  SPR.clouds = cc;
+}
 function treeHash(i) { let x = Math.sin(i * 127.1) * 43758.5453; return x - Math.floor(x); }
 const DRAW = 170;
 const P = new Array(DRAW + 2);
@@ -578,26 +629,37 @@ function renderInner() {
   const horizon = H * 0.42 + clamp(car.lonG, -1.2, 1.2) * H * 0.035;   // ブレーキでノーズが沈む → 景色が上がる
   const f = W * 0.62;
   // 空・遠くの山
-  const sky = g.createLinearGradient(0, 0, 0, horizon);
-  sky.addColorStop(0, SKY1); sky.addColorStop(1, SKY2);
+  if (!SPR.trees) buildSprites();
+  const snowy = SURF === "snow";
+  const sky = g.createLinearGradient(0, -H * 0.1, 0, horizon);
+  sky.addColorStop(0, snowy ? "#7d97b5" : "#3f78c8"); sky.addColorStop(0.6, snowy ? "#b9c8d8" : "#8db6e6"); sky.addColorStop(1, snowy ? "#dfe6ee" : "#cfe0ef");
   g.fillStyle = sky; g.fillRect(-W * 0.1, -H * 0.1, W * 1.2, horizon + 2 + H * 0.1);
-  // 進行方向で山が横に流れる
   let headAbs = 0; { const k = Math.floor(car.s / T.seg); headAbs = mapHead[k] + car.psi; }
-  g.fillStyle = "#6f8fa0";
-  g.beginPath(); g.moveTo(0, horizon);
-  for (let x = 0; x <= W; x += W / 40) {
-    const a = headAbs + (x / W - 0.5) * 1.6;
-    const y = horizon - H * (0.05 + 0.04 * Math.sin(a * 3) + 0.03 * Math.sin(a * 7 + 1));
-    g.lineTo(x, y);
-  }
-  g.lineTo(W, horizon); g.fill();
-  g.fillStyle = "#4f7350";
-  g.beginPath(); g.moveTo(0, horizon);
-  for (let x = 0; x <= W; x += W / 40) {
-    const a = headAbs + (x / W - 0.5) * 1.6;
-    g.lineTo(x, horizon - H * (0.02 + 0.02 * Math.sin(a * 5 + 2) + 0.012 * Math.sin(a * 13)));
-  }
-  g.lineTo(W, horizon); g.fill();
+  // 太陽 (決まった方角にある)
+  { const sa = ((headAbs - 0.8) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+    if (Math.abs(sa) < 1.2) { const sx = W / 2 - sa / 0.8 * W * 0.5, sy = horizon - H * 0.3;
+      const sg = g.createRadialGradient(sx, sy, 0, sx, sy, H * 0.35); sg.addColorStop(0, "rgba(255,250,230,0.95)"); sg.addColorStop(0.06, "rgba(255,245,215,0.8)"); sg.addColorStop(0.25, "rgba(255,235,200,0.18)"); sg.addColorStop(1, "rgba(255,235,200,0)");
+      g.fillStyle = sg; g.fillRect(sx - H * 0.35, sy - H * 0.35, H * 0.7, H * 0.7); } }
+  // 雲: 向きで横に流れる
+  { const cw = W * 2.4, ox = ((-headAbs / (2 * Math.PI)) * cw % cw + cw) % cw, ch = horizon * 0.75;
+    g.globalAlpha = snowy ? 0.6 : 0.9; g.drawImage(SPR.clouds, ox - cw, horizon - ch - H * 0.04, cw, ch); g.drawImage(SPR.clouds, ox, horizon - ch - H * 0.04, cw, ch); g.globalAlpha = 1; }
+  // 山: 遠いほど青く霞む 3 段。遠い山ほどゆっくり流れる
+  const ridge = (col, amp, base, sp, seed, cap) => {
+    const pts2 = [];
+    for (let x = 0; x <= W + W / 60; x += W / 60) {
+      const a = headAbs * sp + (x / W - 0.5) * 1.6 * sp;
+      pts2.push([x, horizon - H * (base + amp * (0.5 * Math.sin(a * 3 + seed) + 0.3 * Math.sin(a * 7.3 + seed * 2) + 0.2 * Math.abs(Math.sin(a * 17 + seed))))]);
+    }
+    g.fillStyle = col; g.beginPath(); g.moveTo(0, horizon + 1); for (const [x, y] of pts2) g.lineTo(x, y); g.lineTo(W, horizon + 1); g.fill();
+    if (cap) { g.fillStyle = cap; g.beginPath(); for (const [x, y] of pts2) { const top = horizon - H * (base + amp * 0.45); if (y < top) { g.moveTo(x - W / 120, top); g.lineTo(x, y); g.lineTo(x + W / 120, top); } } g.fill(); }
+  };
+  ridge(snowy ? "#a9b6c6" : "#97adc4", 0.09, 0.06, 0.6, 1, snowy || T.key === "turnpike" ? "#eef2f7" : null);
+  ridge(snowy ? "#8796a6" : "#6f8da2", 0.06, 0.035, 0.8, 4, snowy ? "#dde4ec" : null);
+  ridge(snowy ? "#5c6e66" : "#3f6446", 0.03, 0.012, 1.0, 7, null);
+  // 遠くの森の帯 (でこぼこ)
+  g.fillStyle = snowy ? "#566a5e" : "#355a3a"; g.beginPath(); g.moveTo(0, horizon + 1);
+  for (let x = 0; x <= W; x += W / 120) { const a = headAbs * 1.0 + (x / W - 0.5) * 1.6; g.lineTo(x, horizon - H * (0.004 + 0.006 * Math.abs(Math.sin(a * 60)) + 0.004 * Math.sin(a * 23))); }
+  g.lineTo(W, horizon + 1); g.fill();
   g.fillStyle = fogc([60, 110, 50], 900); g.fillRect(-W * 0.1, horizon, W * 1.2, H * 1.1 - horizon);
 
   // 車から見た道の点を並べる (カメラは運転席)
@@ -633,7 +695,8 @@ function renderInner() {
     const alt = (p0.i >> 1) & 1, z = z1;
     // 芝
     const sy0 = proj(0, p0.Y, z0)[1], sy1 = proj(0, p1.Y, z1)[1];
-    g.fillStyle = fogc(SURF === "snow" ? (alt ? [240, 242, 246] : [232, 236, 242]) : alt ? [70, 128, 52] : [62, 118, 46], z);
+    const mow = (p0.i >> 2) & 1;
+    g.fillStyle = fogc(SURF === "snow" ? (alt ? [240, 242, 246] : [232, 236, 242]) : mow ? [74, 134, 54] : [62, 116, 44], z);
     g.fillRect(-W * 0.1, Math.min(sy0, sy1) - 0.5, W * 1.2, Math.abs(sy0 - sy1) + 1);
     const st = T.key === "green_ring" ? "green_ring" : T.style === "circuit" ? "tsukuba" : "turnpike", ci = ((p0.i % N) + N) % N, crn = CORNER[ci];
     // コースごとの路肩の外側
@@ -657,9 +720,15 @@ function renderInner() {
       if (SURF !== "tarmac") { const rc = sc.map(v => v - 26); quad(-1.6, -0.9, rc, z); quad(0.9, 1.6, rc, z); }
       else { quad(-ROAD_HALF + 0.15, -ROAD_HALF + 0.3, [220, 220, 220], z); quad(ROAD_HALF - 0.3, ROAD_HALF - 0.15, [220, 220, 220], z); }
       if (ci === 0 || ci === 1) for (let q = 0; q < 8; q++) quad(-ROAD_HALF + q * ROAD_HALF / 4, -ROAD_HALF + (q + 1) * ROAD_HALF / 4, (q + ci) & 1 ? [20, 20, 20] : [240, 240, 240], z);
-      continue;
+    } else {
+    { const hv = (treeHash(p0.i * 7 + 3) - 0.5) * 8, base = st === "turnpike" ? 76 : 88;   // アスファルトのムラ
+      quad(-ROAD_HALF, ROAD_HALF, [base + hv, base + 2 + hv, base + 6 + hv], z);
+      if (z < 250) {   // タイヤが通るところは少し黒い (ゴムが乗っている)
+        const rl = st === "tsukuba" || st === "green_ring" ? clamp(-curvAt(p0.i) * 60, -1, 1) * ROAD_HALF * 0.45 : 0;
+        quad(rl - 1.4, rl - 0.7, [base - 10, base - 9, base - 6], z); quad(rl + 0.7, rl + 1.4, [base - 10, base - 9, base - 6], z);
+      }
+      if (st !== "turnpike" && T.style !== "circuit" && (p0.i & 3) < 2) quad(-0.07, 0.07, [230, 230, 230], z);   // 峠の破線
     }
-    quad(-ROAD_HALF, ROAD_HALF, st === "turnpike" ? (alt ? [78, 80, 84] : [74, 76, 80]) : (alt ? [92, 94, 98] : [86, 88, 92]), z);
     // 縁石: サーキットはコーナーだけ (外も内も)、峠・公道には無い
     if (st !== "turnpike" && crn > 0.006) {
       const col = alt ? [205, 35, 35] : [238, 238, 238];
@@ -671,6 +740,7 @@ function renderInner() {
     if (st === "turnpike") { quad(-0.2, -0.08, [235, 190, 40], z); quad(0.08, 0.2, [235, 190, 40], z); }
     // スタートライン (チェッカー)
     if (ci === 0 || ci === 1) for (let q = 0; q < 8; q++) quad(-ROAD_HALF + q * ROAD_HALF / 4, -ROAD_HALF + (q + 1) * ROAD_HALF / 4, (q + ci) & 1 ? [20, 20, 20] : [240, 240, 240], z);
+    }
     // 壁: ニュル・ターンパイクはガードレール、筑波はタイヤバリア
     if (z < 450) for (const sd of [-1, 1]) {
       const o = sd * BARRIER;
@@ -680,11 +750,11 @@ function renderInner() {
       };
       if (st === "tsukuba") { wall(0, 0.5, alt ? [30, 30, 30] : [210, 210, 210]); wall(0.5, 1.0, alt ? [210, 210, 210] : [30, 30, 30]); }
       else {
-        wall(0.42, 0.78, [196, 202, 208]);
+        wall(0.42, 0.6, [214, 220, 226]); wall(0.6, 0.78, [168, 176, 184]);
         if (st === "green_ring") wall(0.85, 1.1, [176, 182, 188]);   // ニュルは 2 段のガードレール
-        if ((p0.i & 3) === 0) { const [px, py] = E(p0, n0x, n0z, o, 0), sc = f / Math.max(p0.Z, 1); g.fillStyle = fogc([120, 120, 120], z); g.fillRect(px - 0.06 * sc, py - 0.8 * sc, 0.12 * sc, 0.8 * sc); }
+        if ((p0.i & 1) === 0) { const [px, py] = E(p0, n0x, n0z, o, 0), sc = f / Math.max(p0.Z, 1); g.fillStyle = fogc([96, 98, 102], z); g.fillRect(px - 0.06 * sc, py - 0.8 * sc, 0.12 * sc, 0.8 * sc); }
       }
-      if (st === "turnpike" && sd < 0) wall(1.1, 9, alt ? [104, 96, 78] : [98, 90, 74]);   // 山側の法面
+      if (st === "turnpike" && sd < 0) wall(1.1, 9, SURF === "snow" ? (alt ? [226, 230, 236] : [214, 220, 228]) : alt ? [104, 96, 78] : [98, 90, 74]);   // 山側の法面
     }
     // コーナーの手前の矢印看板 (黄色に黒の >)
     if (SIGN[ci] && z < 400) {
@@ -712,18 +782,19 @@ function renderInner() {
       }
     }
     // 木 (ニュル・ターンパイクは森、筑波はまばら)
-    const dens = st === "tsukuba" ? 0.8 : st === "turnpike" ? 0.1 : 0.2;
-    if ((p0.i % (st === "green_ring" ? 2 : 3)) === 0 && z < 700) for (const sd of [-1, 1]) {
+    const dens = st === "tsukuba" ? 0.7 : st === "turnpike" ? 0.05 : 0.12;
+    if ((p0.i % 2) === 0 && z < 800) for (const sd of [-1, 1]) {
       const hsh = treeHash(p0.i * 2 + (sd > 0 ? 1 : 0));
       if (hsh < dens) continue;
       const o = sd * (BARRIER + (st === "turnpike" && sd < 0 ? 9 : 2.5) + hsh * 14);
       const zz = p0.Z + n0z * o; if (zz < 2) continue;
       const ty0 = st === "turnpike" && sd < 0 ? 8 : 0;
       const [tx, ty] = proj(p0.X + n0x * o, p0.Y + ty0, zz);
-      const sc = f / zz, th = (st === "turnpike" ? 12 : 8 + hsh * 6) * sc, tw = (st === "turnpike" ? 1.8 : 2.4 + hsh) * sc;
-      g.fillStyle = fogc([80, 60, 40], zz); g.fillRect(tx - tw * 0.08, ty - th * 0.25, tw * 0.16, th * 0.25);
-      g.fillStyle = fogc(st === "turnpike" ? [30, 66, 38] : hsh > 0.6 ? [34, 84, 40] : [44, 98, 46], zz);
-      g.beginPath(); g.moveTo(tx, ty - th); g.lineTo(tx + tw, ty - th * 0.2); g.lineTo(tx - tw, ty - th * 0.2); g.fill();
+      const kind = SURF === "snow" ? "snow" : st === "turnpike" || st === "green_ring" ? (hsh > 0.75 ? "broad1" : "pine") : T.theme === "autumn" ? "autumn" : hsh > 0.6 ? "broad2" : "broad1";
+      const img = SPR.trees[kind], sc = f / zz, th = (kind === "pine" || kind === "snow" ? 13 + hsh * 7 : 8 + hsh * 5) * sc, tw = th * img.width / img.height;
+      if (th < 1.5) continue;
+      g.drawImage(img, tx - tw / 2, ty - th, tw, th);
+      const fa = clamp(zz / 900, 0, 1) ** 1.3; if (fa > 0.05) { g.globalAlpha = fa; g.drawImage(SPR.fog[kind], tx - tw / 2, ty - th, tw, th); g.globalAlpha = 1; }
     }
   }
   // 自分の車
@@ -822,6 +893,7 @@ function drawHood() {
   g.beginPath(); g.moveTo(W * 0.22 + sway, H); g.quadraticCurveTo(W * 0.5 + sway, y - H * 0.035, W * 0.78 + sway, H); g.fill();
   g.fillStyle = shade(lk.col, 0.35);
   g.beginPath(); g.moveTo(W * 0.4 + sway, H); g.quadraticCurveTo(W * 0.5 + sway, y - H * 0.02, W * 0.6 + sway, H); g.fill();
+  g.fillStyle = "rgba(200,225,255,0.18)"; g.beginPath(); g.moveTo(W * 0.3 + sway, H); g.quadraticCurveTo(W * 0.42 + sway, y - H * 0.025, W * 0.5 + sway, H); g.fill();   // 空の映り込み
   g.fillStyle = "#151515"; g.fillRect(0, 0, W, H * 0.035);   // ルーフの縁
 }
 function drawCarRear(f, horizon, camY) {
@@ -830,23 +902,37 @@ function drawCarRear(f, horizon, camY) {
   const roll = clamp(-car.latG * 0.05, -0.1, 0.1), pitch = clamp(car.lonG, -1.2, 1.2) * h * 0.03;   // ロールと前後の沈み込み
   const yawVis = clamp(Math.atan2(car.vy || 0, Math.max(car.v, 1)), -0.6, 0.6);   // 横滑りすると斜めに見える
   g.save(); g.translate(cx, base); g.rotate(roll);
-  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(0, 0, w * 0.62, h * 0.08, 0, 0, 7); g.fill();
-  // タイヤ
-  g.fillStyle = "#111"; g.fillRect(-w * 0.49, -h * 0.3, w * 0.2, h * 0.3); g.fillRect(w * 0.29, -h * 0.3, w * 0.2, h * 0.3);
+  // 影 (ぼかし)
+  { const sg = g.createRadialGradient(0, 0, 0, 0, 0, w * 0.7); sg.addColorStop(0, "rgba(0,0,0,0.55)"); sg.addColorStop(1, "rgba(0,0,0,0)");
+    g.save(); g.scale(1, 0.16); g.fillStyle = sg; g.beginPath(); g.arc(0, 0, w * 0.7, 0, 7); g.fill(); g.restore(); }
+  // タイヤ (ゴムの丸み + 内側にホイールが少し見える)
+  for (const sx of [-1, 1]) {
+    const tx = sx * w * 0.39, tw2 = w * 0.2, th2 = h * 0.32;
+    const tg2 = g.createLinearGradient(tx - tw2 / 2, 0, tx + tw2 / 2, 0); tg2.addColorStop(0, "#0b0b0b"); tg2.addColorStop(0.5, "#2a2a2a"); tg2.addColorStop(1, "#0b0b0b");
+    g.fillStyle = tg2; g.beginPath(); g.roundRect ? g.roundRect(tx - tw2 / 2, -th2, tw2, th2, tw2 * 0.25) : g.rect(tx - tw2 / 2, -th2, tw2, th2); g.fill();
+    g.fillStyle = "#8c9096"; g.fillRect(tx - sx * tw2 * 0.5, -th2 * 0.75, sx * -tw2 * 0.12, th2 * 0.5);
+  }
   g.translate(0, pitch); g.transform(1, 0, yawVis * 0.4, 1, 0, 0);
   const body = lk.col, dark = shade(body, -0.35), lite = shade(body, 0.3);
   const shoulder = lk.shape === "super" ? 0.5 : lk.shape === "mid" ? 0.56 : 0.62;
   const roofW = lk.shape === "super" ? 0.28 : lk.shape === "hatch" ? 0.4 : lk.shape === "sedan" ? 0.36 : 0.33;
   // 車体の下半分
-  g.fillStyle = body; g.beginPath();
-  g.moveTo(-w * 0.5, -h * 0.14); g.lineTo(-w * 0.51, -h * shoulder); g.lineTo(w * 0.51, -h * shoulder); g.lineTo(w * 0.5, -h * 0.14); g.closePath(); g.fill();
-  g.fillStyle = dark; g.fillRect(-w * 0.5, -h * 0.2, w, h * 0.07);   // バンパー下
+  { const bg = g.createLinearGradient(0, -h * shoulder, 0, -h * 0.14);   // 上は空が映って明るく、下は暗い
+    bg.addColorStop(0, lite); bg.addColorStop(0.35, body); bg.addColorStop(1, dark);
+    g.fillStyle = bg; g.beginPath();
+    g.moveTo(-w * 0.49, -h * 0.14); g.quadraticCurveTo(-w * 0.53, -h * (shoulder * 0.6), -w * 0.5, -h * shoulder); g.lineTo(w * 0.5, -h * shoulder);
+    g.quadraticCurveTo(w * 0.53, -h * (shoulder * 0.6), w * 0.49, -h * 0.14); g.closePath(); g.fill();
+    g.fillStyle = "rgba(255,255,255,0.25)"; g.fillRect(-w * 0.48, -h * shoulder, w * 0.96, h * 0.012); }   // 肩のハイライト
+  g.fillStyle = "#141414"; g.fillRect(-w * 0.46, -h * 0.2, w * 0.92, h * 0.07);   // ディフューザー
+  g.fillStyle = "#262626"; for (let i = -3; i <= 3; i++) g.fillRect(i * w * 0.1 - w * 0.006, -h * 0.2, w * 0.012, h * 0.07);
   // キャビン (窓と屋根)
   g.fillStyle = lite; g.beginPath();
   g.moveTo(-w * 0.47, -h * shoulder); g.lineTo(-w * roofW, -h * 0.98); g.lineTo(w * roofW, -h * 0.98); g.lineTo(w * 0.47, -h * shoulder); g.closePath(); g.fill();
-  g.fillStyle = "#1b2026"; g.beginPath();
+  { const gg = g.createLinearGradient(0, -h * 0.93, 0, -h * shoulder); gg.addColorStop(0, "#3a4654"); gg.addColorStop(0.5, "#1b2026"); gg.addColorStop(1, "#0e1114"); g.fillStyle = gg; }
+  g.beginPath();
   const gl = lk.shape === "hatch" ? 0.05 : 0.08;
   g.moveTo(-w * (0.43 - gl), -h * (shoulder + 0.04)); g.lineTo(-w * (roofW - 0.03), -h * 0.93); g.lineTo(w * (roofW - 0.03), -h * 0.93); g.lineTo(w * (0.43 - gl), -h * (shoulder + 0.04)); g.closePath(); g.fill();
+  g.fillStyle = "rgba(255,255,255,0.12)"; g.beginPath(); g.moveTo(-w * 0.2, -h * 0.92); g.lineTo(-w * 0.06, -h * 0.92); g.lineTo(-w * 0.2, -h * (shoulder + 0.05)); g.lineTo(-w * 0.32, -h * (shoulder + 0.05)); g.fill();   // 窓の映り込み
   if (lk.shape === "mid" || lk.shape === "super") { g.fillStyle = dark; for (let i = 0; i < 4; i++) g.fillRect(-w * 0.22, -h * (shoulder + 0.07 + i * 0.05), w * 0.44, h * 0.018); }   // エンジンカバーのスリット
   // テールランプ (ブレーキで明るく)
   const on = input.brk > 0.05, tl = on ? "#ff2a2a" : "#9a1414";
@@ -855,11 +941,13 @@ function drawCarRear(f, horizon, camY) {
   else if (lk.tail === "full") g.fillRect(-w * 0.48, -h * (shoulder - 0.04), w * 0.96, h * 0.09);
   else if (lk.tail === "y") { for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * w * 0.47, -h * (shoulder - 0.02)); g.lineTo(sx * w * 0.3, -h * (shoulder - 0.08)); g.lineTo(sx * w * 0.47, -h * (shoulder - 0.14)); g.lineWidth = h * 0.04; g.strokeStyle = tl; g.stroke(); } }
   else { g.fillRect(-w * 0.48, -h * (shoulder - 0.03), w * 0.24, h * 0.1); g.fillRect(w * 0.24, -h * (shoulder - 0.03), w * 0.24, h * 0.1); }
+  if (on) { const ly = -h * (shoulder - 0.06);   // ブレーキランプの光のにじみ
+    for (const sx of [-1, 1]) { const lg = g.createRadialGradient(sx * w * 0.36, ly, 0, sx * w * 0.36, ly, w * 0.22); lg.addColorStop(0, "rgba(255,60,40,0.45)"); lg.addColorStop(1, "rgba(255,40,30,0)"); g.fillStyle = lg; g.fillRect(sx * w * 0.36 - w * 0.22, ly - w * 0.22, w * 0.44, w * 0.44); } }
   // ナンバー・マフラー
   g.fillStyle = "#e8e8e8"; g.fillRect(-w * 0.1, -h * 0.36, w * 0.2, h * 0.09);
-  g.fillStyle = "#333";
   const pp = lk.pipes;
-  for (let i = 0; i < pp; i++) { const px = pp === 3 ? (i - 1) * w * 0.06 : pp === 1 ? w * 0.3 : pp === 2 ? (i ? 1 : -1) * w * 0.3 : (i < 2 ? -1 : 1) * w * (0.04 + (i % 2) * 0.07); g.beginPath(); g.arc(px, -h * 0.17, h * 0.035, 0, 7); g.fill(); }
+  for (let i = 0; i < pp; i++) { const px = pp === 3 ? (i - 1) * w * 0.06 : pp === 1 ? w * 0.3 : pp === 2 ? (i ? 1 : -1) * w * 0.3 : (i < 2 ? -1 : 1) * w * (0.04 + (i % 2) * 0.07);
+    g.fillStyle = "#c9ccd0"; g.beginPath(); g.arc(px, -h * 0.17, h * 0.042, 0, 7); g.fill(); g.fillStyle = "#151515"; g.beginPath(); g.arc(px, -h * 0.17, h * 0.03, 0, 7); g.fill(); }
   // リアウイング
   g.fillStyle = dark;
   if (lk.wing === "big") { g.fillRect(-w * 0.47, -h * (shoulder + 0.22), w * 0.94, h * 0.06); g.fillRect(-w * 0.3, -h * (shoulder + 0.16), w * 0.04, h * 0.16); g.fillRect(w * 0.26, -h * (shoulder + 0.16), w * 0.04, h * 0.16); }
