@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-25k";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-26a";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -149,6 +149,26 @@ function torqueAtOld(rpm) {
   return lerp(t[i][1], t[i + 1][1], f - i);
 }
 const car = {};
+// ===== 走行記録 (iPhone の中に保存): コースごと・車ごと =====
+function recGet() { try { return JSON.parse(localStorage.getItem("records") || "{}"); } catch (e) { return {}; } }
+function recSave(r) { try { localStorage.setItem("records", JSON.stringify(r)); } catch (e) {} }
+let REC = recGet(), recDirty = 0;
+function recCourse(k) { return REC["c_" + k] || (REC["c_" + k] = { runs: 0, laps: 0, km: 0, time: 0, best: null, bestCar: null, bestByCar: {} }); }
+function recCar(k) { return REC["v_" + k] || (REC["v_" + k] = { runs: 0, laps: 0, km: 0, time: 0 }); }
+function recStart() { recCourse(T.key).runs++; recCar(CAR.key).runs++; recSave(REC); }
+function recLap(t) {
+  const c = recCourse(T.key), v = recCar(CAR.key); c.laps++; v.laps++;
+  const nb = c.best === null || t < c.best;
+  if (nb) { c.best = t; c.bestCar = CAR.key; }
+  if (!c.bestByCar[CAR.key] || t < c.bestByCar[CAR.key]) c.bestByCar[CAR.key] = t;
+  recSave(REC); return nb;
+}
+function recTick(dt, ds) {   // 走った距離と時間 (5 秒ごとに保存)
+  if (!T || !CAR) return; const c = recCourse(T.key), v = recCar(CAR.key);
+  c.km += ds / 1000; v.km += ds / 1000; c.time += dt; v.time += dt;
+  recDirty += dt; if (recDirty > 5) { recDirty = 0; recSave(REC); }
+}
+function fmtDur(sec) { const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60; return h ? h + "時間" + m + "分" : m + "分"; }
 function resetCar(s) {
   Object.assign(car, { boost: 0, prevThr: 0, bov: false, s: s || 0, x: 1.5, psi: 0, v: 0, vy: 0, ax: 0, ay: 0, axs: 0, ays: 0, rslip: 0, fslip: 0, yaw: 0, rpm: CAR.idle, gear: 1, shiftT: 0,
     slip: 0, latG: 0, lonG: 0, lap: 0, lapStart: null, lastLap: null, best: null, hitT: 0, travelled: 0 });
@@ -669,7 +689,7 @@ function physics(dt) {
   const ds = (car.v * cs - car.vy * sn) * dt / (1 - car.x * kc);
   car.psi += car.yaw * dt - kc * ds;
   if (Math.abs(car.psi) > 1.4) { car.psi = Math.sign(car.psi) * 1.4; car.v *= 0.98; }   // スピンしすぎたら止まりかける
-  car.s += ds; car.travelled += ds;
+  car.s += ds; car.travelled += ds; if (started) recTick(dt, Math.abs(ds));
   car.x += (car.v * sn + car.vy * cs) * dt;
   // ガードレール
   const lim = BARRIER - 0.9;
@@ -689,6 +709,7 @@ function physics(dt) {
     if (car.lapStart !== null && car.travelled > LEN * 0.6) {
       car.lastLap = now - car.lapStart;
       if (car.best === null || car.lastLap < car.best) car.best = car.lastLap;
+      if (recLap(car.lastLap)) car.newRec = 3;   // コースレコード更新
     }
     car.lapStart = now; car.lap++; car.travelled = 0;
   }
@@ -1165,6 +1186,10 @@ function hud() {
     g.font = `${Math.round(R * 0.08)}px sans-serif`; g.fillText("BOOST", cx - R * 0.3, cy + R * 0.18);
   }
   g.textBaseline = "alphabetic";
+  if (car.newRec > 0) {   // コースレコード更新
+    car.newRec -= 1 / 60; g.textAlign = "center"; g.font = `bold ${Math.round(u * 4)}px sans-serif`;
+    g.fillStyle = `rgba(255,210,90,${Math.min(1, car.newRec)})`; g.fillText("NEW RECORD  " + fmt(car.lastLap), W / 2, H * 0.3);
+  }
   // ラップ・区間
   g.textAlign = "left"; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(SA.l + u * 2, SA.t + u * 8, u * 25, u * 12.5);
   g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 2.6)}px monospace`;
@@ -1369,11 +1394,16 @@ function menuScreen() {
       g.fillStyle = "#f44"; g.beginPath(); g.arc(ox - sh.x0 * sc, oy - sh.y0 * sc, u * 0.9, 0, 7); g.fill();
       const hs = sel.h || [0], hmin = Math.min(...hs), hmax = Math.max(...hs);
       g.fillStyle = "#c8a564"; g.font = `${Math.round(u * 2.2)}px sans-serif`;
-      g.fillText((sel.curv.length * sel.seg / 1000).toFixed(1) + " km  ・  " + (STYLE_JP[sel.style] || "") + "  ・  高低差 " + Math.round(hmax - hmin) + " m", px + pw / 2, py + ph - u * 3);
+      g.fillText((sel.curv.length * sel.seg / 1000).toFixed(1) + " km  ・  " + (STYLE_JP[sel.style] || "") + "  ・  高低差 " + Math.round(hmax - hmin) + " m", px + pw / 2, py + ph - u * 4.6);
+      const rc = REC["c_" + sel.key]; g.fillStyle = "#ece6da"; g.font = `${Math.round(u * 1.7)}px sans-serif`;
+      g.fillText(rc ? `${rc.runs}回 ・ ${rc.laps}周 ・ ${rc.km.toFixed(1)} km ・ ベスト ${rc.best ? fmt(rc.best) : "--"}` : "まだ走っていません", px + pw / 2, py + ph - u * 1.8);
     } else {
       const st = carStats(sel);
       g.textAlign = "center"; g.fillStyle = "#c8a564"; g.font = `${Math.round(u * 1.8)}px sans-serif`;
       g.fillText(sel.drive + " ・ " + sel.gears.length + "速" + (sel.turbo ? " ・ ターボ" : " ・ NA") + " ・ " + st.char, px + pw / 2, py + u * 5.6);
+      { const rv = REC["v_" + sel.key], rcb = T && REC["c_" + T.key] && REC["c_" + T.key].bestByCar[sel.key];
+        g.fillStyle = "#9a948a"; g.font = `${Math.round(u * 1.45)}px sans-serif`;
+        g.fillText(rv ? `乗った回数 ${rv.runs}回 ・ ${rv.km.toFixed(1)} km ・ ${fmtDur(rv.time)}` + (rcb ? ` ・ このコース ${fmt(rcb)}` : "") : "まだ乗っていません", px + pw / 2, py + ph - u * 1.2); }
       // 車 (左側に小さく)
       const lk = LOOK[sel.key] || look(), cx = px + pw * 0.2, cy = py + ph * 0.5, cw = pw * 0.3 * lk.w / 1.9, ch = cw * lk.h / lk.w * 0.9;
       g.fillStyle = "rgba(0,0,0,0.4)"; g.beginPath(); g.ellipse(cx, cy + ch * 0.5, cw * 0.62, ch * 0.08, 0, 0, 7); g.fill();
@@ -1478,7 +1508,7 @@ function menuTap(p) {
 function goMenu() {
   const sel = menuSel[menu]; if (!sel) return;
   if (menu === "course") { setCourse(sel); menu = "car"; menuScroll = 0; }
-  else { CAR = applyTune(sel); loadCarSound(CAR); resetCar(0); started = true; menu = null; }
+  else { CAR = applyTune(sel); loadCarSound(CAR); resetCar(0); started = true; menu = null; recStart(); }
 }
 function start() { if (!started && menu === "title" && DATA) menuTap({ x: 0, y: 0 }); }
 cv.addEventListener("wheel", e => { if (!started) { menuScroll += e.deltaY * DPR; e.preventDefault(); } }, { passive: false });

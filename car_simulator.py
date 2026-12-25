@@ -552,6 +552,44 @@ def ghost_path(course, engine):
 _SAVE_THREADS = []   # 裏で保存している途中の処理 (終了するときに書き終わるのを待つ)
 
 
+# --- 走行記録 (コースごと・車ごとの 走った回数 / 周回 / 距離 / 時間)。stats.json に保存 ---
+STATS = None
+
+
+def stats_path():
+    return os.path.join(os.path.dirname(tune_path()), "stats.json")
+
+
+def load_stats():
+    global STATS
+    if STATS is None:
+        try:
+            import json
+            with open(stats_path(), encoding="utf-8") as f:
+                STATS = json.load(f)
+        except (OSError, ValueError):
+            STATS = {}
+    return STATS
+
+
+def stat_rec(kind, key):
+    return load_stats().setdefault(f"{kind}|{key}", {"runs": 0, "laps": 0, "km": 0.0, "time": 0.0})
+
+
+def save_stats():
+    try:
+        import json
+        with open(stats_path(), "w", encoding="utf-8") as f:
+            json.dump(load_stats(), f, indent=1)
+    except OSError as e:
+        print("走行記録を保存できませんでした:", e)
+
+
+def fmt_hours(sec):
+    h, m = int(sec // 3600), int(sec // 60) % 60
+    return f"{h}h {m:02d}m" if h else f"{m} min"
+
+
 def load_best_times():
     """{"コース|車": {"time": 秒, "date": "年-月-日"}}"""
     try:
@@ -15569,6 +15607,10 @@ class CourseSelectScreen:
         eng = getattr(self, "engine", None)
         mine = times.get(f"{key}|{eng}")
         rec = course_record(times, key)
+        st_ = load_stats().get(f"c|{key}")
+        surf.blit(lux_spaced("YOUR RUNS", lux_font(10), LUX_GOLD_DIM, 2), (530, 674))
+        blit_text(surf, (f"{st_['runs']} runs   {st_['laps']} laps   {st_['km']:.1f} km   {fmt_hours(st_['time'])}" if st_ else "not driven yet"),
+                  lux_font(13, True), LUX_TEXT if st_ else LUX_SUB, midleft=(640, 680))
         surf.blit(lux_spaced("YOUR BEST", lux_font(10), LUX_SUB, 2), (880, 560))
         blit_text(surf, format_time(mine["time"]) if mine else "-:--.---", lux_font(14, True),
                   LUX_GOLD if mine else LUX_SUB, topleft=(880, 574))
@@ -16152,6 +16194,10 @@ async def main():
         best = best_times.get(f"{settings['course']}|{settings['engine']}")
         if best:
             r.best = best["time"]
+        if not settings["engine"].startswith("_") and not settings["course"].startswith("_"):
+            stat_rec("c", settings["course"])["runs"] += 1
+            stat_rec("v", settings["engine"])["runs"] += 1
+            save_stats()
         return c, t, r, h
 
     # 画面を出してから準備する (音の生成と性能測定で数秒かかる)
@@ -16453,9 +16499,17 @@ async def main():
                 race.traffic.events = []
 
             # 周を走り終えた: ベストタイムを更新したら、タイムとゴーストを保存する
+            if not settings["engine"].startswith("_") and not settings["course"].startswith("_"):
+                for _r in (stat_rec("c", settings["course"]), stat_rec("v", settings["engine"])):
+                    _r["km"] += abs(car.speed) * dt / 1000.0
+                    _r["time"] += dt
             if race.completed_lap is not None:
                 lap_t, rec = race.completed_lap
                 race.completed_lap = None
+                if not settings["engine"].startswith("_"):
+                    stat_rec("c", settings["course"])["laps"] += 1
+                    stat_rec("v", settings["engine"])["laps"] += 1
+                    save_stats()
                 if (not settings["engine"].startswith("_")
                         and save_best_time(best_times, settings["course"], settings["engine"], lap_t, rec)):
                     hud.ghost = Ghost(rec, lap_t)
@@ -16515,6 +16569,7 @@ async def main():
     sound.stop()
     for th in _SAVE_THREADS:   # 保存の書き出しが終わるのを待ってから閉じる
         th.join(timeout=5.0)
+    save_stats()
     pygame.quit()
 
 
