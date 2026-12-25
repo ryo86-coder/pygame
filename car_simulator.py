@@ -16641,6 +16641,15 @@ async def main():
 
 
 if __name__ == "__main__":
+    # Python の外 (音・画面のライブラリ) で落ちたときも、どこで落ちたかを crash_log.txt に残す
+    try:
+        import faulthandler
+        _fh_dir = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else sys.argv[0] or "."))
+        _fh = open(os.path.join(_fh_dir, "crash_log.txt"), "a", encoding="utf-8")
+        _fh.write(time.strftime("--- start %Y-%m-%d %H:%M:%S ---\n")); _fh.flush()
+        faulthandler.enable(_fh, all_threads=True)
+    except Exception:
+        pass
     try:
         asyncio.run(main())
     except Exception as _e:   # 準備の途中で落ちたときも記録を残す
