@@ -590,6 +590,20 @@ def fmt_hours(sec):
     return f"{h}h {m:02d}m" if h else f"{m} min"
 
 
+def _crash_note(e):
+    """エラーの中身を crash_log.txt に書く (ゲームと同じフォルダ。見つからなければホーム)"""
+    import traceback
+    txt = time.strftime("%Y-%m-%d %H:%M:%S ") + "".join(traceback.format_exception(type(e), e, e.__traceback__)) + "\n"
+    for folder in (os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else sys.argv[0] or ".")),
+                   os.path.expanduser("~")):
+        try:
+            with open(os.path.join(folder, "crash_log.txt"), "a", encoding="utf-8") as f:
+                f.write(txt)
+            return
+        except OSError:
+            pass
+
+
 def load_best_times():
     """{"コース|車": {"time": 秒, "date": "年-月-日"}}"""
     try:
@@ -16254,338 +16268,350 @@ async def main():
     sound_dirty = False
     was_garage = in_garage
     while running:
-        if sound_dirty and tab != "tuning":
-            screen.fill((10, 12, 16))
-            blit_text(screen, "Updating engine sound...", pygame.font.Font(None, 40), (220, 224, 232),
-                      center=(SCREEN_W // 2, SCREEN_H // 2))
-            pygame.display.flip()
-            sound.set_engine(settings["engine"], car.eng)
-            sound_dirty = False
-            clock.tick()
-        if was_garage and not in_garage and not settings["engine"].startswith("_") \
-                and not settings["course"].startswith("_"):   # 走り出した: 走った回数を数える
-            stat_rec("c", settings["course"])["runs"] += 1
-            stat_rec("v", settings["engine"])["runs"] += 1
-            save_stats()
-        was_garage = in_garage
-        # tick_busy_loop: Windows でもフレームの間隔がぴったり揃う (tick だと 15ms 単位でぶれて、カクつく)
-        dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(FPS)) / 1000.0   # スマホは 30 コマ/秒
-        frame_start = time.perf_counter()
-        dt = min(dt, 0.05)  # ウィンドウ移動などで dt が跳ねるのを防ぐ
-        elapsed += dt
+        try:
+            if sound_dirty and tab != "tuning":
+                screen.fill((10, 12, 16))
+                blit_text(screen, "Updating engine sound...", pygame.font.Font(None, 40), (220, 224, 232),
+                          center=(SCREEN_W // 2, SCREEN_H // 2))
+                pygame.display.flip()
+                sound.set_engine(settings["engine"], car.eng)
+                sound_dirty = False
+                clock.tick()
+            if was_garage and not in_garage and not settings["engine"].startswith("_") \
+                    and not settings["course"].startswith("_"):   # 走り出した: 走った回数を数える
+                stat_rec("c", settings["course"])["runs"] += 1
+                stat_rec("v", settings["engine"])["runs"] += 1
+                save_stats()
+            was_garage = in_garage
+            # tick_busy_loop: Windows でもフレームの間隔がぴったり揃う (tick だと 15ms 単位でぶれて、カクつく)
+            dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(FPS)) / 1000.0   # スマホは 30 コマ/秒
+            frame_start = time.perf_counter()
+            dt = min(dt, 0.05)  # ウィンドウ移動などで dt が跳ねるのを防ぐ
+            elapsed += dt
 
-        evs = pygame.event.get()
-        if touch:
-            evs = touch.process(evs, in_garage)
-        for event in evs:
-            if event.type == pygame.QUIT:
-                running = False
-                continue
-            elif event.type != pygame.KEYDOWN:
-                continue
-            k = event.key
-            if in_garage:
-                if k == pygame.K_TAB:
-                    sound.play_ui("ui_tab")
-                elif k in (pygame.K_RETURN, pygame.K_KP_ENTER) or (k == pygame.K_SPACE and tab != "builder"):
-                    sound.play_ui("ui_ok", 0.5)
-                elif k == pygame.K_ESCAPE:
-                    sound.play_ui("ui_back")
-                elif k in (pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN) or (
-                        k in (pygame.K_w, pygame.K_s) and tab != "builder"):
-                    sound.play_ui("ui_move", 0.45)
-                elif k in (pygame.K_LEFT, pygame.K_RIGHT) or (k in (pygame.K_a, pygame.K_d, pygame.K_q) and tab != "builder"):
-                    sound.play_ui("ui_tab" if tab == "cars" else "ui_change", 0.45)
-            if False and in_garage and k == pygame.K_F2 and tab != "builder":   # CAR BUILDER (自作の車) は廃止
-                # CAR BUILDER (別画面) を開く: 音は作り直さず、今の車の音のまま (保存したときに作る)
-                engine_before_builder = settings["engine"]
-                tab_before_builder = tab
-                builder.start(settings["engine"])
-                settings["engine"] = "_preview"
-                tab = "builder"
-                car, track, race, hud = build()
-            elif in_garage and (k == pygame.K_TAB or (tab == "tuning" and k == pygame.K_ESCAPE)) and tab != "builder":
-                # タブの切り替え (TAB で次へ、Shift+TAB で前へ。ESC は GARAGE に戻る)
-                keys_now = pygame.key.get_pressed()
-                order = [t for t, _ in GARAGE_TABS]
-                if k == pygame.K_ESCAPE:
-                    new_tab = "garage"
-                else:
-                    step = -1 if (keys_now[pygame.K_LSHIFT] or keys_now[pygame.K_RSHIFT]) else 1
-                    new_tab = order[(order.index(tab) + step) % len(order)]
-                tab = new_tab
-                car_select.sync(settings)
-                course_select.sync(settings)   # 車は変わらないので作り直さない (軽く切り替える)
-            elif in_garage and tab == "cars":
-                r = car_select.handle_key(k, settings)
-                if r == "pick":
-                    car, track, race, hud = build()
-                    sound.set_engine(settings["engine"], car.eng)
-                    course_select.sync(settings)
-                    tab = "courses"
-                elif k == pygame.K_ESCAPE:   # ESC で終了しない (設定画面に戻る)。終了はウィンドウの × で
-                    tab = "garage"
-            elif in_garage and tab == "courses":
-                r = course_select.handle_key(k, settings)
-                if r == "pick":
-                    car, track, race, hud = build()
-                    sound.set_engine(settings["engine"], car.eng)
-                    in_garage = False          # 走り出す
-                elif k == pygame.K_ESCAPE:
-                    tab = "cars"
-            elif in_garage and tab == "tuning":
-                tune = tunes.setdefault(settings["engine"], default_tune())
-                result = tuning.handle_key(k, tune, ENGINES[settings["engine"]], car.drive_key)
-                if result == "back":
-                    tab = "garage"
-                if result:   # 変えたらすぐ保存して、車を作り直す
-                    save_tunes(tunes)
-                    car, track, race, hud = build()
-                    # 音の作り直しは数秒かかるので、チューニング画面を出るときにまとめて 1 回だけやる
-                    # (←→ を押すたびに作り直すと、そのたびに固まる)
-                    sound_dirty = True
-            elif in_garage and tab == "builder":
-                result = builder.handle_key(k, event.unicode)
-                if result == "back":
-                    settings["engine"] = builder.slot if builder.slot in custom_specs else engine_before_builder
-                    tab = tab_before_builder
-                    car_select.sync(settings)
-                elif result in ("saved", "test"):
-                    settings["engine"] = builder.slot
-                    if result == "test":
-                        tab, in_garage = "garage", False
-                elif result == "deleted":
-                    builder.start(engine_before_builder)
-                    settings["engine"] = "_preview"
-                if result:   # 編集中の車を作り直す (音は保存やタブを出たときに作り直す)
-                    car, track, race, hud = build()
-                    if result in ("saved", "test") or (result == "back" and settings["engine"] != engine_before_builder):
-                        sound.set_engine(settings["engine"], car.eng)
-            elif k == pygame.K_ESCAPE:
+            evs = pygame.event.get()
+            if touch:
+                evs = touch.process(evs, in_garage)
+            for event in evs:
+                if event.type == pygame.QUIT:
+                    running = False
+                    continue
+                elif event.type != pygame.KEYDOWN:
+                    continue
+                k = event.key
                 if in_garage:
-                    tab = "cars"
-                elif not MOBILE:
-                    in_garage, tab = True, "garage"   # 走行中の ESC: 終了せずガレージへ
-            elif in_garage:
-                changed = garage.handle_key(k, settings)
-                if changed == "start":
-                    in_garage = False
-                elif changed == "pick_car":
-                    car_select.sync(settings)
-                    tab = "cars"
-                elif changed == "pick_course":
-                    course_select.sync(settings)
-                    tab = "courses"
-                elif changed == "tune":
-                    tab = "tuning"
-                elif changed == "cockpit":
-                    hud = HUD(track, settings["engine"], effective_cockpit(settings), car.eng)
-                    hud.mode = hud_mode
-                elif changed == "assist":
-                    race.assist = ASSISTS[settings["assist"]]
-                elif changed == "bgm":
-                    sound.set_bgm(settings["bgm"])
-                elif changed == "drift":
-                    race.drift_k = DRIFT_ASSISTS[settings["drift"]]["k"]
-                elif changed == "blip":
-                    car.set_blip(settings["blip"] == "auto")
-                    car.blip_assist = settings["blip"] == "assist"
-                elif changed:  # コース・車・駆動方式が変わったら作り直し
+                    if k == pygame.K_TAB:
+                        sound.play_ui("ui_tab")
+                    elif k in (pygame.K_RETURN, pygame.K_KP_ENTER) or (k == pygame.K_SPACE and tab != "builder"):
+                        sound.play_ui("ui_ok", 0.5)
+                    elif k == pygame.K_ESCAPE:
+                        sound.play_ui("ui_back")
+                    elif k in (pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN) or (
+                            k in (pygame.K_w, pygame.K_s) and tab != "builder"):
+                        sound.play_ui("ui_move", 0.45)
+                    elif k in (pygame.K_LEFT, pygame.K_RIGHT) or (k in (pygame.K_a, pygame.K_d, pygame.K_q) and tab != "builder"):
+                        sound.play_ui("ui_tab" if tab == "cars" else "ui_change", 0.45)
+                if False and in_garage and k == pygame.K_F2 and tab != "builder":   # CAR BUILDER (自作の車) は廃止
+                    # CAR BUILDER (別画面) を開く: 音は作り直さず、今の車の音のまま (保存したときに作る)
+                    engine_before_builder = settings["engine"]
+                    tab_before_builder = tab
+                    builder.start(settings["engine"])
+                    settings["engine"] = "_preview"
+                    tab = "builder"
                     car, track, race, hud = build()
-                    sound.set_engine(settings["engine"], car.eng)
-            elif k in keymap["garage"] and not MOBILE:   # デモ版はガレージに戻らない
-                in_garage, tab = True, "garage"
-            elif k in keymap["shift_up"]:
-                car.shift_up()
-            elif k in keymap["shift_down"]:
-                car.shift_down()
-            elif k in keymap["reset"]:
-                race.reset()
-                race.rivals.reset(race)
-            elif k in keymap["lights"]:
-                lights_on = not lights_on
-                hud.flash_message(f"HEADLIGHTS: {'ON' if lights_on else 'OFF'}   (L)")
-            elif k in keymap["attitude"]:
-                show_attitude = not show_attitude
-            elif k in keymap["view"]:
-                view_idx = (view_idx + 1) % len(VIEW_MODES)
-                hud.flash_message(VIEW_MODES[view_idx][1] + "   (F to change)")
-            elif k in keymap["camera"]:
-                cam_level = (cam_level + 1) % len(CAMERA_SHAKE_LEVELS)
-                hud.flash_message(CAMERA_SHAKE_LEVELS[cam_level][0])
-            elif k in keymap["map"] and not (car.eng.get("ev") or {}).get("boost_kw"):
-                hud.map_mode = "full" if getattr(hud, "map_mode", "mini") == "mini" else "mini"
-                hud.flash_message("MINI MAP" if hud.map_mode == "mini" else "COURSE MAP")
-            elif k in keymap["autopilot"] and not in_garage:
-                if autopilot.on:
-                    autopilot.stop(race)
-                    car.autopilot = False
-                    hud.flash_message("AUTO DRIVE  OFF   (O)")
+                elif in_garage and (k == pygame.K_TAB or (tab == "tuning" and k == pygame.K_ESCAPE)) and tab != "builder":
+                    # タブの切り替え (TAB で次へ、Shift+TAB で前へ。ESC は GARAGE に戻る)
+                    keys_now = pygame.key.get_pressed()
+                    order = [t for t, _ in GARAGE_TABS]
+                    if k == pygame.K_ESCAPE:
+                        new_tab = "garage"
+                    else:
+                        step = -1 if (keys_now[pygame.K_LSHIFT] or keys_now[pygame.K_RSHIFT]) else 1
+                        new_tab = order[(order.index(tab) + step) % len(order)]
+                    tab = new_tab
+                    car_select.sync(settings)
+                    course_select.sync(settings)   # 車は変わらないので作り直さない (軽く切り替える)
+                elif in_garage and tab == "cars":
+                    r = car_select.handle_key(k, settings)
+                    if r == "pick":
+                        car, track, race, hud = build()
+                        sound.set_engine(settings["engine"], car.eng)
+                        course_select.sync(settings)
+                        tab = "courses"
+                    elif k == pygame.K_ESCAPE:   # ESC で終了しない (設定画面に戻る)。終了はウィンドウの × で
+                        tab = "garage"
+                elif in_garage and tab == "courses":
+                    r = course_select.handle_key(k, settings)
+                    if r == "pick":
+                        car, track, race, hud = build()
+                        sound.set_engine(settings["engine"], car.eng)
+                        in_garage = False          # 走り出す
+                    elif k == pygame.K_ESCAPE:
+                        tab = "cars"
+                elif in_garage and tab == "tuning":
+                    tune = tunes.setdefault(settings["engine"], default_tune())
+                    result = tuning.handle_key(k, tune, ENGINES[settings["engine"]], car.drive_key)
+                    if result == "back":
+                        tab = "garage"
+                    if result:   # 変えたらすぐ保存して、車を作り直す
+                        save_tunes(tunes)
+                        car, track, race, hud = build()
+                        # 音の作り直しは数秒かかるので、チューニング画面を出るときにまとめて 1 回だけやる
+                        # (←→ を押すたびに作り直すと、そのたびに固まる)
+                        sound_dirty = True
+                elif in_garage and tab == "builder":
+                    result = builder.handle_key(k, event.unicode)
+                    if result == "back":
+                        settings["engine"] = builder.slot if builder.slot in custom_specs else engine_before_builder
+                        tab = tab_before_builder
+                        car_select.sync(settings)
+                    elif result in ("saved", "test"):
+                        settings["engine"] = builder.slot
+                        if result == "test":
+                            tab, in_garage = "garage", False
+                    elif result == "deleted":
+                        builder.start(engine_before_builder)
+                        settings["engine"] = "_preview"
+                    if result:   # 編集中の車を作り直す (音は保存やタブを出たときに作り直す)
+                        car, track, race, hud = build()
+                        if result in ("saved", "test") or (result == "back" and settings["engine"] != engine_before_builder):
+                            sound.set_engine(settings["engine"], car.eng)
+                elif k == pygame.K_ESCAPE:
+                    if in_garage:
+                        tab = "cars"
+                    elif not MOBILE:
+                        in_garage, tab = True, "garage"   # 走行中の ESC: 終了せずガレージへ
+                elif in_garage:
+                    changed = garage.handle_key(k, settings)
+                    if changed == "start":
+                        in_garage = False
+                    elif changed == "pick_car":
+                        car_select.sync(settings)
+                        tab = "cars"
+                    elif changed == "pick_course":
+                        course_select.sync(settings)
+                        tab = "courses"
+                    elif changed == "tune":
+                        tab = "tuning"
+                    elif changed == "cockpit":
+                        hud = HUD(track, settings["engine"], effective_cockpit(settings), car.eng)
+                        hud.mode = hud_mode
+                    elif changed == "assist":
+                        race.assist = ASSISTS[settings["assist"]]
+                    elif changed == "bgm":
+                        sound.set_bgm(settings["bgm"])
+                    elif changed == "drift":
+                        race.drift_k = DRIFT_ASSISTS[settings["drift"]]["k"]
+                    elif changed == "blip":
+                        car.set_blip(settings["blip"] == "auto")
+                        car.blip_assist = settings["blip"] == "assist"
+                    elif changed:  # コース・車・駆動方式が変わったら作り直し
+                        car, track, race, hud = build()
+                        sound.set_engine(settings["engine"], car.eng)
+                elif k in keymap["garage"] and not MOBILE:   # デモ版はガレージに戻らない
+                    in_garage, tab = True, "garage"
+                elif k in keymap["shift_up"]:
+                    car.shift_up()
+                elif k in keymap["shift_down"]:
+                    car.shift_down()
+                elif k in keymap["reset"]:
+                    race.reset()
+                    race.rivals.reset(race)
+                elif k in keymap["lights"]:
+                    lights_on = not lights_on
+                    hud.flash_message(f"HEADLIGHTS: {'ON' if lights_on else 'OFF'}   (L)")
+                elif k in keymap["attitude"]:
+                    show_attitude = not show_attitude
+                elif k in keymap["view"]:
+                    view_idx = (view_idx + 1) % len(VIEW_MODES)
+                    hud.flash_message(VIEW_MODES[view_idx][1] + "   (F to change)")
+                elif k in keymap["camera"]:
+                    cam_level = (cam_level + 1) % len(CAMERA_SHAKE_LEVELS)
+                    hud.flash_message(CAMERA_SHAKE_LEVELS[cam_level][0])
+                elif k in keymap["map"] and not (car.eng.get("ev") or {}).get("boost_kw"):
+                    hud.map_mode = "full" if getattr(hud, "map_mode", "mini") == "mini" else "mini"
+                    hud.flash_message("MINI MAP" if hud.map_mode == "mini" else "COURSE MAP")
+                elif k in keymap["autopilot"] and not in_garage:
+                    if autopilot.on:
+                        autopilot.stop(race)
+                        car.autopilot = False
+                        hud.flash_message("AUTO DRIVE  OFF   (O)")
+                    else:
+                        autopilot.start(race)
+                        car.autopilot = True
+                        hud.flash_message("AUTO DRIVE  ON  -  green: throttle / yellow: hold / red: brake   (O)")
+                elif k in keymap["guide"]:
+                    show_guide = not show_guide
+                elif k in keymap["corner_guide"]:
+                    show_corner_guide = not show_corner_guide
+                elif k in keymap["hud_mode"]:
+                    modes = ["simple", "standard", "full"]
+                    hud_mode = modes[(modes.index(hud_mode) + 1) % len(modes)]
+                    hud.set_mode(hud_mode)
+                elif k in keymap["throttle_cap_down"]:
+                    pedals.change_cap("throttle", -PEDAL_CAP_STEP)
+                elif k in keymap["throttle_cap_up"]:
+                    pedals.change_cap("throttle", PEDAL_CAP_STEP)
+                elif k in keymap["brake_cap_down"]:
+                    pedals.change_cap("brake", -PEDAL_CAP_STEP)
+                elif k in keymap["brake_cap_up"]:
+                    pedals.change_cap("brake", PEDAL_CAP_STEP)
+                elif pygame.K_1 <= k < pygame.K_1 + min(9, len(visible_courses())):
+                    settings["course"] = visible_courses()[k - pygame.K_1]
+                    car, track, race, hud = build()
+
+            keys = pygame.key.get_pressed()
+            pedals.update(dt, pressed("throttle", keys), pressed("brake", keys), pressed("fine", keys))
+            steer = (1.0 if pressed("steer_right", keys) else 0.0) - (1.0 if pressed("steer_left", keys) else 0.0)
+            if touch:   # タッチ: バーの高さがそのまま踏み具合
+                pedals.throttle = max(pedals.throttle, touch.throttle * pedals.throttle_cap)
+                pedals.brake = max(pedals.brake, touch.brake * pedals.brake_cap)
+                race.steer_target = touch.steer if (touch.wheel_finger is not None or abs(touch.steer) > 0.01) and not steer else None
+            hud.show_guide = show_guide
+            hud.lights_on = lights_on
+            hud.show_attitude = show_attitude
+            hud.cam_shake = CAMERA_SHAKE_LEVELS[cam_level][1]
+            hud.view_mode = VIEW_MODES[view_idx][0]
+            hud.show_corner_guide = show_corner_guide
+            hud.pedal_caps = (pedals.throttle_cap, pedals.brake_cap)
+            hud.fps = clock.get_fps()
+
+            if in_garage:
+                # ガレージでは止まったまま空ぶかしできる (エンジン音・ターボ音の試聴)
+                if car.speed < 0.5:
+                    car.free_rev(dt, pedals.throttle)
+                sound.play_events([e for e in car.events if e[0] == "blowoff"])
+                car.events = []
+                race.events = []
+                sound.update(car, car._limiter_cut, 0.0)
+                sound.update_rivals(None)
+                sound.update_bgm()
+                if tab in ("cars", "courses"):
+                    lux_bg(screen)   # 一覧の画面は後ろの景色が見えないので、景色は描かない (軽くする)
                 else:
-                    autopilot.start(race)
-                    car.autopilot = True
-                    hud.flash_message("AUTO DRIVE  ON  -  green: throttle / yellow: hold / red: brake   (O)")
-            elif k in keymap["guide"]:
-                show_guide = not show_guide
-            elif k in keymap["corner_guide"]:
-                show_corner_guide = not show_corner_guide
-            elif k in keymap["hud_mode"]:
-                modes = ["simple", "standard", "full"]
-                hud_mode = modes[(modes.index(hud_mode) + 1) % len(modes)]
-                hud.set_mode(hud_mode)
-            elif k in keymap["throttle_cap_down"]:
-                pedals.change_cap("throttle", -PEDAL_CAP_STEP)
-            elif k in keymap["throttle_cap_up"]:
-                pedals.change_cap("throttle", PEDAL_CAP_STEP)
-            elif k in keymap["brake_cap_down"]:
-                pedals.change_cap("brake", -PEDAL_CAP_STEP)
-            elif k in keymap["brake_cap_up"]:
-                pedals.change_cap("brake", PEDAL_CAP_STEP)
-            elif pygame.K_1 <= k < pygame.K_1 + min(9, len(visible_courses())):
-                settings["course"] = visible_courses()[k - pygame.K_1]
-                car, track, race, hud = build()
-
-        keys = pygame.key.get_pressed()
-        pedals.update(dt, pressed("throttle", keys), pressed("brake", keys), pressed("fine", keys))
-        steer = (1.0 if pressed("steer_right", keys) else 0.0) - (1.0 if pressed("steer_left", keys) else 0.0)
-        if touch:   # タッチ: バーの高さがそのまま踏み具合
-            pedals.throttle = max(pedals.throttle, touch.throttle * pedals.throttle_cap)
-            pedals.brake = max(pedals.brake, touch.brake * pedals.brake_cap)
-            race.steer_target = touch.steer if (touch.wheel_finger is not None or abs(touch.steer) > 0.01) and not steer else None
-        hud.show_guide = show_guide
-        hud.lights_on = lights_on
-        hud.show_attitude = show_attitude
-        hud.cam_shake = CAMERA_SHAKE_LEVELS[cam_level][1]
-        hud.view_mode = VIEW_MODES[view_idx][0]
-        hud.show_corner_guide = show_corner_guide
-        hud.pedal_caps = (pedals.throttle_cap, pedals.brake_cap)
-        hud.fps = clock.get_fps()
-
-        if in_garage:
-            # ガレージでは止まったまま空ぶかしできる (エンジン音・ターボ音の試聴)
-            if car.speed < 0.5:
-                car.free_rev(dt, pedals.throttle)
-            sound.play_events([e for e in car.events if e[0] == "blowoff"])
-            car.events = []
-            race.events = []
-            sound.update(car, car._limiter_cut, 0.0)
-            sound.update_rivals(None)
-            sound.update_bgm()
-            if tab in ("cars", "courses"):
-                lux_bg(screen)   # 一覧の画面は後ろの景色が見えないので、景色は描かない (軽くする)
+                    hud.draw(screen, race, dt, sound.enabled, overlay=False)
+                if tab == "cars":
+                    car_select.draw(screen, settings, tunes, dt)
+                elif tab == "courses":
+                    course_select.times, course_select.engine = best_times, settings["engine"]
+                    course_select.draw(screen, settings, dt)
+                elif tab == "tuning":
+                    tuning.draw(screen, settings["engine"], tunes.setdefault(settings["engine"], default_tune()),
+                                car.drive_key, car)
+                elif tab == "builder":
+                    builder.draw(screen, car, dt)
+                else:
+                    garage.draw(screen, settings, car, tunes.get(settings["engine"]))
+                if tab != "builder":
+                    draw_tabs(screen, tab)
             else:
-                hud.draw(screen, race, dt, sound.enabled, overlay=False)
-            if tab == "cars":
-                car_select.draw(screen, settings, tunes, dt)
-            elif tab == "courses":
-                course_select.times, course_select.engine = best_times, settings["engine"]
-                course_select.draw(screen, settings, dt)
-            elif tab == "tuning":
-                tuning.draw(screen, settings["engine"], tunes.setdefault(settings["engine"], default_tune()),
-                            car.drive_key, car)
-            elif tab == "builder":
-                builder.draw(screen, car, dt)
-            else:
-                garage.draw(screen, settings, car, tunes.get(settings["engine"]))
-            if tab != "builder":
-                draw_tabs(screen, tab)
-        else:
-            hud.rivals = race.rivals
-            # スタートのカウントダウン中はブレーキで止めておく (アクセルで回転は上げられる)
-            holding = race.rivals.countdown > 0
-            car.clutch_in = pressed("clutch", keys)
-            race.handbrake = pressed("handbrake", keys) or bool(touch and touch.handbrake)
-            car.ev_boost = bool((car.eng.get("ev") or {}).get("boost_kw")) and pressed("map", keys)
-            wx = getattr(race, "wx", None)
-            if wx is not None:
-                wx.update(dt, race)
-                key_ = wx._theme_for()
-                if key_ != getattr(hud, "_wx_key", None):
-                    hud.theme, hud._wx_key = THEMES[key_], key_
-                if wx.msg:
-                    hud.flash_message(wx.msg, 3.0)
-                    wx.msg = None
-            if autopilot.on and not holding:
-                race.update(dt, *autopilot.step(dt, race))
-                autopilot.post(race)
-            else:
-                race.ap_driving = False
-                race.update(dt, pedals.throttle, 1.0 if holding else pedals.brake, steer)
-            race.rivals.update(dt, race)
-            race.events += race.rivals.events
-            race.rivals.events = []
-            if getattr(race, "traffic", None) is not None and race.rivals.countdown <= 0:
-                race.traffic.update(dt, race)
-                race.events += race.traffic.events
-                race.traffic.events = []
+                hud.rivals = race.rivals
+                # スタートのカウントダウン中はブレーキで止めておく (アクセルで回転は上げられる)
+                holding = race.rivals.countdown > 0
+                car.clutch_in = pressed("clutch", keys)
+                race.handbrake = pressed("handbrake", keys) or bool(touch and touch.handbrake)
+                car.ev_boost = bool((car.eng.get("ev") or {}).get("boost_kw")) and pressed("map", keys)
+                wx = getattr(race, "wx", None)
+                if wx is not None:
+                    wx.update(dt, race)
+                    key_ = wx._theme_for()
+                    if key_ != getattr(hud, "_wx_key", None):
+                        hud.theme, hud._wx_key = THEMES[key_], key_
+                    if wx.msg:
+                        hud.flash_message(wx.msg, 3.0)
+                        wx.msg = None
+                if autopilot.on and not holding:
+                    race.update(dt, *autopilot.step(dt, race))
+                    autopilot.post(race)
+                else:
+                    race.ap_driving = False
+                    race.update(dt, pedals.throttle, 1.0 if holding else pedals.brake, steer)
+                race.rivals.update(dt, race)
+                race.events += race.rivals.events
+                race.rivals.events = []
+                if getattr(race, "traffic", None) is not None and race.rivals.countdown <= 0:
+                    race.traffic.update(dt, race)
+                    race.events += race.traffic.events
+                    race.traffic.events = []
 
-            # 周を走り終えた: ベストタイムを更新したら、タイムとゴーストを保存する
-            if not settings["engine"].startswith("_") and not settings["course"].startswith("_"):
-                for _r in (stat_rec("c", settings["course"]), stat_rec("v", settings["engine"])):
-                    _r["km"] += abs(car.speed) * dt / 1000.0
-                    _r["time"] += dt
-            if race.completed_lap is not None:
-                lap_t, rec = race.completed_lap
-                race.completed_lap = None
-                if not settings["engine"].startswith("_"):
-                    stat_rec("c", settings["course"])["laps"] += 1
-                    stat_rec("v", settings["engine"])["laps"] += 1
-                    save_stats()
-                if (not settings["engine"].startswith("_")
-                        and save_best_time(best_times, settings["course"], settings["engine"], lap_t, rec)):
-                    hud.ghost = Ghost(rec, lap_t)
-                    hud.flash_message(f"NEW RECORD  {format_time(lap_t)}  - GHOST SAVED", 2.5)
-            # シフト操作・クラッチ・段差・ブローオフなどのイベントを音と画面に伝える
-            events = car.events + race.events
-            car.events, race.events = [], []
-            sound.play_events(events)
-            hud.handle_events(events)
+                # 周を走り終えた: ベストタイムを更新したら、タイムとゴーストを保存する
+                if not settings["engine"].startswith("_") and not settings["course"].startswith("_"):
+                    for _r in (stat_rec("c", settings["course"]), stat_rec("v", settings["engine"])):
+                        _r["km"] += abs(car.speed) * dt / 1000.0
+                        _r["time"] += dt
+                if race.completed_lap is not None:
+                    lap_t, rec = race.completed_lap
+                    race.completed_lap = None
+                    if not settings["engine"].startswith("_"):
+                        stat_rec("c", settings["course"])["laps"] += 1
+                        stat_rec("v", settings["engine"])["laps"] += 1
+                        save_stats()
+                    if (not settings["engine"].startswith("_")
+                            and save_best_time(best_times, settings["course"], settings["engine"], lap_t, rec)):
+                        hud.ghost = Ghost(rec, lap_t)
+                        hud.flash_message(f"NEW RECORD  {format_time(lap_t)}  - GHOST SAVED", 2.5)
+                # シフト操作・クラッチ・段差・ブローオフなどのイベントを音と画面に伝える
+                events = car.events + race.events
+                car.events, race.events = [], []
+                sound.play_events(events)
+                hud.handle_events(events)
 
-            # 手動ブリッピング中はアクセルの分だけ燃料が入っている
-            # シフトアップ中は燃料カット (ブリッピングは燃料を入れて吹かすのでカットしない)
-            fuel_cut = car._limiter_cut or (car.shift_timer > 0 and car.trans["cut"] == 0 and car.shift_dir > 0)
-            sound.in_tunnel = bool(race.track.tunnel[int(race.s // SEG_LEN) % race.track.n])
-            sound.road_vib = race.vibration          # 路面の振動 → ロードノイズ
-            sound.surface = race.surface
-            sound.update(car, fuel_cut, race.slip, race.drift, race.skid, race.abs_on)
-            sound.set_rivals(race.rivals)      # ライバルが変わったときだけ音を作り直す
-            sound.update_rivals(race)
-            sound.update_bgm()
-            hud.draw(screen, race, dt, sound.enabled)
-            wx = getattr(race, "wx", None)
-            if wx is not None:   # 天気の小さな表示 (半透明)
-                pan = pygame.Surface((250, 26), pygame.SRCALPHA)
-                pan.fill((10, 14, 22, 60))
-                screen.blit(pan, (SCREEN_W // 2 - 125, 46))
-                txt = (f"RAIN {wx.rain * 100:3.0f}%   WET {wx.wet * 100:3.0f}%"
-                       + (f"   DRY LINE {wx.dry * 100:3.0f}%" if wx.wet >= 0.04 else "   DRY"))
-                blit_text(screen, txt, hud.font_tiny, (220, 230, 245), center=(SCREEN_W // 2, 59))
-            if autopilot.on:   # 自動運転中の印 (半透明)
-                tag = pygame.Surface((300, 34), pygame.SRCALPHA)
-                tag.fill((20, 120, 255, 70))
-                screen.blit(tag, (SCREEN_W // 2 - 150, 8))
-                blit_text(screen, "AUTO DRIVE  -  O to take over", hud.font_small, (235, 240, 255),
-                          center=(SCREEN_W // 2, 25))
-            hud.auto_blip = car.auto_blip
-            hud.draw_tech(screen, dt)
-        # 重くなってきたら遠くを描く距離を縮めて、コマ数を保つ (軽くなったら戻す)
-        work_ms += ((time.perf_counter() - frame_start) * 1000.0 - work_ms) * 0.05
-        lod_timer += dt
-        if lod_timer > 0.5:
-            lod_timer = 0.0
-            budget = 1000.0 / FPS
-            if work_ms > budget * 0.8 and draw_segs > 60:
-                draw_segs -= 10
-            elif work_ms < budget * 0.5 and draw_segs < (80 if MOBILE else DRAW_SEGS):
-                draw_segs += 10
-        hud.draw_segs = draw_segs
-        if touch:
-            touch.draw(screen, in_garage)
-        pygame.display.flip()
-        await asyncio.sleep(0)       # ブラウザ版: 1 コマごとにブラウザへ制御を返す
+                # 手動ブリッピング中はアクセルの分だけ燃料が入っている
+                # シフトアップ中は燃料カット (ブリッピングは燃料を入れて吹かすのでカットしない)
+                fuel_cut = car._limiter_cut or (car.shift_timer > 0 and car.trans["cut"] == 0 and car.shift_dir > 0)
+                sound.in_tunnel = bool(race.track.tunnel[int(race.s // SEG_LEN) % race.track.n])
+                sound.road_vib = race.vibration          # 路面の振動 → ロードノイズ
+                sound.surface = race.surface
+                sound.update(car, fuel_cut, race.slip, race.drift, race.skid, race.abs_on)
+                sound.set_rivals(race.rivals)      # ライバルが変わったときだけ音を作り直す
+                sound.update_rivals(race)
+                sound.update_bgm()
+                hud.draw(screen, race, dt, sound.enabled)
+                wx = getattr(race, "wx", None)
+                if wx is not None:   # 天気の小さな表示 (半透明)
+                    pan = pygame.Surface((250, 26), pygame.SRCALPHA)
+                    pan.fill((10, 14, 22, 60))
+                    screen.blit(pan, (SCREEN_W // 2 - 125, 46))
+                    txt = (f"RAIN {wx.rain * 100:3.0f}%   WET {wx.wet * 100:3.0f}%"
+                           + (f"   DRY LINE {wx.dry * 100:3.0f}%" if wx.wet >= 0.04 else "   DRY"))
+                    blit_text(screen, txt, hud.font_tiny, (220, 230, 245), center=(SCREEN_W // 2, 59))
+                if autopilot.on:   # 自動運転中の印 (半透明)
+                    tag = pygame.Surface((300, 34), pygame.SRCALPHA)
+                    tag.fill((20, 120, 255, 70))
+                    screen.blit(tag, (SCREEN_W // 2 - 150, 8))
+                    blit_text(screen, "AUTO DRIVE  -  O to take over", hud.font_small, (235, 240, 255),
+                              center=(SCREEN_W // 2, 25))
+                hud.auto_blip = car.auto_blip
+                hud.draw_tech(screen, dt)
+            # 重くなってきたら遠くを描く距離を縮めて、コマ数を保つ (軽くなったら戻す)
+            work_ms += ((time.perf_counter() - frame_start) * 1000.0 - work_ms) * 0.05
+            lod_timer += dt
+            if lod_timer > 0.5:
+                lod_timer = 0.0
+                budget = 1000.0 / FPS
+                if work_ms > budget * 0.8 and draw_segs > 60:
+                    draw_segs -= 10
+                elif work_ms < budget * 0.5 and draw_segs < (80 if MOBILE else DRAW_SEGS):
+                    draw_segs += 10
+            hud.draw_segs = draw_segs
+            if touch:
+                touch.draw(screen, in_garage)
+            pygame.display.flip()
+            await asyncio.sleep(0)       # ブラウザ版: 1 コマごとにブラウザへ制御を返す
 
-        if auto_quit and elapsed >= auto_quit:
-            running = False
+            if auto_quit and elapsed >= auto_quit:
+                running = False
+        except Exception as _e:   # 1 コマの中でエラーが出ても落とさない: 記録して画面に出し、続ける
+            _crash_note(_e)
+            try:
+                hud.flash_message("ERROR: " + str(_e)[:60] + "  (see crash_log.txt)", 4.0)
+            except Exception:
+                pass
+            try:
+                pygame.display.flip()
+            except Exception:
+                pass
+            await asyncio.sleep(0.05)
 
     sound.stop()
     for th in _SAVE_THREADS:   # 保存の書き出しが終わるのを待ってから閉じる
@@ -16595,4 +16621,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception as _e:   # 準備の途中で落ちたときも記録を残す
+        _crash_note(_e)
+        raise

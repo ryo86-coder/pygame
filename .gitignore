@@ -10,3 +10,4 @@ ghost_*.json
 custom_*.json
 custom_reset_*.txt
 stats.json
+crash_log.txt
