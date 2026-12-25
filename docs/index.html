@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-25c";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-25d";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -641,8 +641,10 @@ function render() {
   renderInner(); g.restore();
 }
 function renderInner() {
-  const horizon = H * 0.42 + clamp(car.lonG, -1.2, 1.2) * H * 0.035;   // ブレーキでノーズが沈む → 景色が上がる
   const f = W * 0.62;
+  // 坂: 車は路面に沿って傾くので、目線も坂の向きに合わせる (登りで空ばかり・下りで地面ばかりにならない)
+  { const sl = (hAt(car.s + 12) - hAt(Math.max(0, car.s - 3))) / 15; car.pitchV = lerp(car.pitchV || 0, clamp(sl, -0.2, 0.2), 0.08); }
+  const horizon = H * 0.42 + car.pitchV * f + clamp(car.lonG, -1.2, 1.2) * H * 0.035;   // ブレーキでノーズが沈む → 景色が上がる
   // 空・遠くの山
   if (!SPR.trees) buildSprites();
   const snowy = SURF === "snow";
@@ -769,10 +771,10 @@ function renderInner() {
         if (st === "green_ring") wall(0.85, 1.1, [176, 182, 188]);   // ニュルは 2 段のガードレール
         if ((p0.i & 1) === 0) { const [px, py] = E(p0, n0x, n0z, o, 0), sc = f / Math.max(p0.Z, 1); g.fillStyle = fogc([96, 98, 102], z); g.fillRect(px - 0.06 * sc, py - 0.8 * sc, 0.12 * sc, 0.8 * sc); }
       }
-      if (st === "turnpike" && sd < 0) wall(1.1, 9, SURF === "snow" ? (alt ? [226, 230, 236] : [214, 220, 228]) : alt ? [104, 96, 78] : [98, 90, 74]);   // 山側の法面
+      if (st === "turnpike" && sd < 0 && z > 4) wall(1.1, 4.5, SURF === "snow" ? (alt ? [226, 230, 236] : [214, 220, 228]) : alt ? [104, 96, 78] : [98, 90, 74]);   // 山側の法面
     }
     // コーナーの手前の矢印看板 (黄色に黒の >)
-    if (SIGN[ci] && z < 400) {
+    if (SIGN[ci] && z < 400 && p0.Z > 6) {
       const sd = SIGN[ci], o = -sd * (BARRIER + 0.6);
       const [px, py] = E(p0, n0x, n0z, o, 0), sc = f / Math.max(p0.Z + n0z * o, 1);
       const w = 1.6 * sc, h = 1.0 * sc;
@@ -803,7 +805,7 @@ function renderInner() {
       if (hsh < dens) continue;
       const o = sd * (BARRIER + (st === "turnpike" && sd < 0 ? 9 : 2.5) + hsh * 14);
       const zz = p0.Z + n0z * o; if (zz < 2) continue;
-      const ty0 = st === "turnpike" && sd < 0 ? 8 : 0;
+      const ty0 = st === "turnpike" && sd < 0 ? 4.5 : 0;
       const [tx, ty] = proj(p0.X + n0x * o, p0.Y + ty0, zz);
       const kind = SURF === "snow" ? "snow" : st === "turnpike" || st === "green_ring" ? (hsh > 0.75 ? "broad1" : "pine") : T.theme === "autumn" ? "autumn" : hsh > 0.6 ? "broad2" : "broad1";
       const img = SPR.trees[kind], sc = f / zz, th = (kind === "pine" || kind === "snow" ? 13 + hsh * 7 : 8 + hsh * 5) * sc, tw = th * img.width / img.height;
@@ -1089,6 +1091,11 @@ function carStats(c) {
 const maxPS = c => Math.round(Math.max(...c.torque.map(([r, t]) => t * r)) / 9549 * 1.36);
 function setCourse(c) {
   T = c; N = T.curv.length; LEN = N * T.seg; buildMap();
+  // 高さ: PC 版のデータは急な所があるので、なめらかにして、勾配が 12% を超えないように縮める (一度だけ)
+  if (!c._hfix) { c._hfix = true; const n = c.h.length, k = 6; let h2 = c.h.slice();
+    for (let pass = 0; pass < 2; pass++) { const o = new Array(n); for (let i = 0; i < n; i++) { let sm = 0; for (let j = -k; j <= k; j++) sm += h2[(i + j + n) % n]; o[i] = sm / (2 * k + 1); } h2 = o; }
+    let mx = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, Math.abs(h2[(i + 4) % n] - h2[i]) / (4 * c.seg));
+    const sc = mx > 0.12 ? 0.12 / mx : 1; c.h = h2.map(v => v * sc); }
   ROAD_HALF = c.road_half; CURB = c.curb; BARRIER = c.barrier; SURF = c.surf || null;
   mapHead = new Float32Array(N); let a = 0; for (let i = 0; i < N; i++) { mapHead[i] = a; a += T.curv[i] * T.seg; }
   // コーナーの強さ (前後 30m の最大の曲率) と、きついコーナーの手前の矢印看板
