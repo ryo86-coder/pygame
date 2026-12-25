@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-24h";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-25a";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -340,7 +340,7 @@ function updateAudio(dt) {
     const lo = clamp((u - 0.95) / 0.6, 0, 1) * (0.6 + 0.4 * ld) + clamp((u - 0.8) / 0.4, 0, 1) * ld * 0.5;
     const pitch = 1.12 - 0.3 * ld - (car.uF > car.uR ? 0 : 0.06);   // 後輪が滑るときは少し低め
     const off = Math.abs(car.x) > ROAD_HALF + CURB;
-    const tg = off ? 0.15 : 1;   // 芝・砂利の上では鳴かない
+    const tg = off || (SURF && SURF !== "tarmac") ? 0.12 : 1;   // 芝・砂利の上では鳴かない
     T_.squeal_hi.gn.gain.setTargetAtTime(0.38 * hi * sp * tg, t, 0.03);
     T_.squeal_lo.gn.gain.setTargetAtTime(0.42 * Math.min(lo, 1) * sp * tg, t, 0.06);
     T_.squeal_hi.s.playbackRate.setTargetAtTime(pitch, t, 0.08); T_.squeal_lo.s.playbackRate.setTargetAtTime(pitch * 0.97, t, 0.08);
@@ -350,7 +350,10 @@ function updateAudio(dt) {
     T_.abs.gn.gain.setTargetAtTime(car.abs ? 0.35 : 0, t, 0.03);
     T_.brake.gn.gain.setTargetAtTime(0.18 * input.brk * clamp(v / 25, 0, 1), t, 0.05);
     T_.brake_squeak.gn.gain.setTargetAtTime(input.brk > 0.2 && v > 0.5 && v < 6 ? 0.12 : 0, t, 0.08);
-    T_.road_noise.gn.gain.setTargetAtTime((off ? 0.5 : 0.22) * clamp(v / 40, 0, 1.2), t, 0.1);
+    // 砂利・雪: ザザザという音。滑るほど大きく
+    const loose = SURF && SURF !== "tarmac";
+    T_.road_noise.gn.gain.setTargetAtTime((off || loose ? 0.5 + (loose ? 0.6 * clamp(u, 0, 1.2) : 0) : 0.22) * clamp(v / 40, 0, 1.2), t, 0.1);
+    T_.road_noise.s.playbackRate.setTargetAtTime(loose ? (SURF === "snow" ? 0.6 : 0.8) : 1, t, 0.2);
     T_.road_noise.s.playbackRate.setTargetAtTime(off ? 0.7 : 0.8 + clamp(v / 60, 0, 0.5), t, 0.1);
     // 滑り出しの「キュッ」・縁石の「ゴトッ」
     if (u > 0.85 && (car.prevU || 0) <= 0.85 && !(car.chirpT > 0) && v > 6 && !off) { playFx("chirp", 0.35); car.chirpT = 0.5; }
@@ -380,7 +383,9 @@ function physics(dt) {
   const v = car.v, av = Math.abs(v);
   const off = Math.abs(car.x) > ROAD_HALF + CURB;
   const TI = TIRES[TIRE];
-  const mu = (off ? 0.66 : 1.32) * CAR.grip * (off ? 1 : TI.mu);       // 路面のグリップ (芝は滑る) × タイヤ
+  // 路面: 砂利は滑る (スリックほど不利、エコ・ストリートはそこそこ)、雪はもっと滑る
+  const SG = SURF === "gravel" ? 0.68 : SURF === "snow" ? 0.45 : 1, tiS = SURF && SURF !== "tarmac" ? Math.min(TI.mu, 1.0) - (TI.mu > 1.1 ? 0.12 : 0) : TI.mu;
+  const mu = (off ? 0.6 : 1.32 * SG) * CAR.grip * (off ? 1 : tiS);       // 路面のグリップ (芝は滑る) × タイヤ
   let ratio = CAR.gears[car.gear - 1] * CAR.final;
   if (TRANS === "CVT") {   // 無段変速: アクセルの量で狙う回転数に合わせて変速比を連続的に変える (踏むと最高出力の回転に張り付く)
     if (!CAR._pkRpm) { let best = 0; for (const [rr, t] of CAR.torque) if (t * rr > best) { best = t * rr; CAR._pkRpm = rr; } }
@@ -506,7 +511,7 @@ function physics(dt) {
     rdot = (a * (Fyf * Math.cos(delta) + Fxf * Math.sin(delta)) - b * Fyr) / Iz;
     // 横滑り防止 (ESC): お尻が大きく流れたら、外側のブレーキをつまんで車の向きを戻す
     const beta = Math.atan2(vy, Math.abs(vx));
-    if (Math.abs(beta) > (TI.rear < 1 ? 0.2 : 0.04)) rdot += Math.sign(beta) * (Math.abs(beta) - 0.04) * 16 * Math.min(1, av / 15);
+    if (Math.abs(beta) > (TI.rear < 1 ? 0.2 : SURF && SURF !== "tarmac" ? 0.12 : 0.04)) rdot += Math.sign(beta) * (Math.abs(beta) - 0.04) * 16 * Math.min(1, av / 15);
     // ヨーの出すぎも抑える (アクセルオフで急に巻かない)
     const rMax = Math.abs(ay) / Math.max(av, 3) * 1.15 + 0.05; if (Math.abs(r) > rMax) rdot -= Math.sign(r) * (Math.abs(r) - rMax) * 8;
     // 音用: 軸ごとの「限界の何割か」と、外輪にかかる荷重
@@ -628,7 +633,7 @@ function renderInner() {
     const alt = (p0.i >> 1) & 1, z = z1;
     // 芝
     const sy0 = proj(0, p0.Y, z0)[1], sy1 = proj(0, p1.Y, z1)[1];
-    g.fillStyle = fogc(alt ? [70, 128, 52] : [62, 118, 46], z);
+    g.fillStyle = fogc(SURF === "snow" ? (alt ? [240, 242, 246] : [232, 236, 242]) : alt ? [70, 128, 52] : [62, 118, 46], z);
     g.fillRect(-W * 0.1, Math.min(sy0, sy1) - 0.5, W * 1.2, Math.abs(sy0 - sy1) + 1);
     const st = T.key === "green_ring" ? "green_ring" : T.style === "circuit" ? "tsukuba" : "turnpike", ci = ((p0.i % N) + N) % N, crn = CORNER[ci];
     // コースごとの路肩の外側
@@ -637,14 +642,23 @@ function renderInner() {
       if (crn > 0.012 && z < 500) { const sd = Math.sign(curvAt(p0.i)) || 1; quad(sd * (ROAD_HALF + CURB), sd * (BARRIER - 0.5), [196, 178, 140], z); }
     } else if (st === "turnpike") {
       // 山側は切り立った斜面、谷側は草の路肩
-      quad(-BARRIER - 0.2, -BARRIER - 9, alt ? [92, 104, 70] : [86, 98, 66], z, 0);
-      quad(ROAD_HALF, BARRIER, [96, 120, 70], z);
-      quad(-BARRIER, -ROAD_HALF, [96, 120, 70], z);
+      const sn = SURF === "snow", vg = sn ? [214, 220, 230] : SURF === "gravel" ? [104, 112, 70] : [96, 120, 70];
+      quad(-BARRIER - 0.2, -BARRIER - 9, sn ? (alt ? [200, 206, 216] : [192, 198, 210]) : alt ? [92, 104, 70] : [86, 98, 66], z, 0);
+      quad(ROAD_HALF, BARRIER, vg, z);
+      quad(-BARRIER, -ROAD_HALF, vg, z);
     } else {
       quad(-BARRIER, -ROAD_HALF, alt ? [74, 132, 56] : [66, 122, 50], z);
       quad(ROAD_HALF, BARRIER, alt ? [74, 132, 56] : [66, 122, 50], z);
     }
     // 道路
+    if (SURF) {   // ラリー: 砂利・雪の道。轍 (わだち) は少し濃い
+      const sc = SURF === "snow" ? [228, 232, 238] : SURF === "gravel" ? [168, 140, 104] : [80, 82, 86];
+      quad(-ROAD_HALF - 0.6, ROAD_HALF + 0.6, sc.map(v => v - (alt ? 0 : 8)), z);
+      if (SURF !== "tarmac") { const rc = sc.map(v => v - 26); quad(-1.6, -0.9, rc, z); quad(0.9, 1.6, rc, z); }
+      else { quad(-ROAD_HALF + 0.15, -ROAD_HALF + 0.3, [220, 220, 220], z); quad(ROAD_HALF - 0.3, ROAD_HALF - 0.15, [220, 220, 220], z); }
+      if (ci === 0 || ci === 1) for (let q = 0; q < 8; q++) quad(-ROAD_HALF + q * ROAD_HALF / 4, -ROAD_HALF + (q + 1) * ROAD_HALF / 4, (q + ci) & 1 ? [20, 20, 20] : [240, 240, 240], z);
+      continue;
+    }
     quad(-ROAD_HALF, ROAD_HALF, st === "turnpike" ? (alt ? [78, 80, 84] : [74, 76, 80]) : (alt ? [92, 94, 98] : [86, 88, 92]), z);
     // 縁石: サーキットはコーナーだけ (外も内も)、峠・公道には無い
     if (st !== "turnpike" && crn > 0.006) {
@@ -955,7 +969,7 @@ function carStats(c) {
 const maxPS = c => Math.round(Math.max(...c.torque.map(([r, t]) => t * r)) / 9549 * 1.36);
 function setCourse(c) {
   T = c; N = T.curv.length; LEN = N * T.seg; buildMap();
-  ROAD_HALF = c.road_half; CURB = c.curb; BARRIER = c.barrier;
+  ROAD_HALF = c.road_half; CURB = c.curb; BARRIER = c.barrier; SURF = c.surf || null;
   mapHead = new Float32Array(N); let a = 0; for (let i = 0; i < N; i++) { mapHead[i] = a; a += T.curv[i] * T.seg; }
   // コーナーの強さ (前後 30m の最大の曲率) と、きついコーナーの手前の矢印看板
   CORNER = new Float32Array(N); SIGN = new Int8Array(N);
@@ -965,7 +979,7 @@ function setCourse(c) {
     if (Math.abs(c) > 0.025 && prev < 0.012) for (const d of [8, 12, 16]) SIGN[(i - d + N) % N] = Math.sign(c);
   }
 }
-let CORNER = null, SIGN = null;
+let CORNER = null, SIGN = null, SURF = null;
 function card(r, title, sub, sub2, sel) {
   g.fillStyle = sel ? "#2c5d8a" : "#1b2c40"; g.strokeStyle = "#7fb0e0"; g.lineWidth = 2 * DPR;
   g.beginPath(); g.roundRect ? g.roundRect(r.x, r.y, r.w, r.h, 10 * DPR) : g.rect(r.x, r.y, r.w, r.h); g.fill(); g.stroke();
@@ -978,8 +992,8 @@ function card(r, title, sub, sub2, sel) {
   if (sub2) { g.fillStyle = "#ccc"; g.fillText(sub2, r.x + r.w / 2, r.y + r.h * 0.83); }
 }
 // ===== メニュー: 左にタブと縦スクロールの一覧、右にプレビューと大きな決定ボタン =====
-const FILT = { course: ["全部", "サーキット", "峠", "高速"], car: ["全部", "FF", "FR", "MR", "4WD"] };
-const STYLE_JP = { circuit: "サーキット", touge: "峠", highway: "高速" };
+const FILT = { course: ["全部", "サーキット", "峠", "高速", "ラリー"], car: ["全部", "FF", "FR", "MR", "4WD"] };
+const STYLE_JP = { circuit: "サーキット", touge: "峠", highway: "高速", rally: "ラリー" };
 let menuFilt = { course: 0, car: 0 }, menuScroll = 0, menuDrag = null, menuSel = { course: null, car: null };
 const carName = c => c.name.replace(/\s{2,}.*/, "");
 function menuList() {
