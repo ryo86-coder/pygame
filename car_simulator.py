@@ -16194,10 +16194,6 @@ async def main():
         best = best_times.get(f"{settings['course']}|{settings['engine']}")
         if best:
             r.best = best["time"]
-        if not settings["engine"].startswith("_") and not settings["course"].startswith("_"):
-            stat_rec("c", settings["course"])["runs"] += 1
-            stat_rec("v", settings["engine"])["runs"] += 1
-            save_stats()
         return c, t, r, h
 
     # 画面を出してから準備する (音の生成と性能測定で数秒かかる)
@@ -16251,7 +16247,23 @@ async def main():
     work_ms = 8.0       # 1 コマの計算と描画にかかっている時間 (なめらかにした値) [ms]
     draw_segs = 70 if MOBILE else DRAW_SEGS     # スマホは描く距離を短くして軽く
     lod_timer = 0.0
+    sound_dirty = False
+    was_garage = in_garage
     while running:
+        if sound_dirty and tab != "tuning":
+            screen.fill((10, 12, 16))
+            blit_text(screen, "Updating engine sound...", pygame.font.Font(None, 40), (220, 224, 232),
+                      center=(SCREEN_W // 2, SCREEN_H // 2))
+            pygame.display.flip()
+            sound.set_engine(settings["engine"], car.eng)
+            sound_dirty = False
+            clock.tick()
+        if was_garage and not in_garage and not settings["engine"].startswith("_") \
+                and not settings["course"].startswith("_"):   # 走り出した: 走った回数を数える
+            stat_rec("c", settings["course"])["runs"] += 1
+            stat_rec("v", settings["engine"])["runs"] += 1
+            save_stats()
+        was_garage = in_garage
         # tick_busy_loop: Windows でもフレームの間隔がぴったり揃う (tick だと 15ms 単位でぶれて、カクつく)
         dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(FPS)) / 1000.0   # スマホは 30 コマ/秒
         frame_start = time.perf_counter()
@@ -16325,7 +16337,9 @@ async def main():
                 if result:   # 変えたらすぐ保存して、車を作り直す
                     save_tunes(tunes)
                     car, track, race, hud = build()
-                    sound.set_engine(settings["engine"], car.eng)
+                    # 音の作り直しは数秒かかるので、チューニング画面を出るときにまとめて 1 回だけやる
+                    # (←→ を押すたびに作り直すと、そのたびに固まる)
+                    sound_dirty = True
             elif in_garage and tab == "builder":
                 result = builder.handle_key(k, event.unicode)
                 if result == "back":
