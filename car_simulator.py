@@ -7512,7 +7512,11 @@ class EngineSound:
         self._bundle, self._bundle_dirty, self._bundle_path = {}, False, None
         if np is None:
             return
-        h = hashlib.md5((repr(signature) + repr(sorted(eng.items())) + repr(pygame.mixer.get_init())
+        # 音に関係しない値 (車体・タイヤ・色・重さなど) は含めない: チューニングで変えても作り直さずに済む
+        skip = ("chassis", "map", "map_lo", "map_hi", "paint", "mass", "fuel_tank", "fuel_fill", "tire_type", "final",
+                "peak_torque", "name", "desc", "trans_default", "drive", "price", "year")
+        snd_items = sorted((k, v) for k, v in eng.items() if k not in skip)
+        h = hashlib.md5((repr(signature) + repr(snd_items) + repr(pygame.mixer.get_init())
                          + SOUND_CACHE_VERSION).encode()).hexdigest()[:16]
         self._bundle_path = os.path.join(SOUND_CACHE_DIR, f"engine_{h}.npz")
         try:
@@ -7551,7 +7555,7 @@ class EngineSound:
         self.active = set()
         self.rpm_max = eng["tach_max"] + 400
         # 高回転のエンジンは刻みを粗くして、音の数を抑える
-        self.rpm_step = (50 if eng["tach_max"] <= 10000 else 100) if np is not None else 250
+        self.rpm_step = (100 if eng["tach_max"] <= 10000 else 150) if np is not None else 250   # 刻みを粗くして読み込みを速く
         if MOBILE:
             self.rpm_step = 250 if eng["tach_max"] <= 10000 else 500    # スマホ: 音の数を減らして起動を速く
         self.rpm_min = max(self.RPM_MIN, int(eng["idle"] * 0.6) // self.rpm_step * self.rpm_step)
@@ -14969,7 +14973,7 @@ class TuningScreen:
         self.row = min(self.row, len(rows) - 1)
         labels = {"map": "ENGINE MAP", "throttle_map": "THROTTLE MAP", "tire": "TIRES", "sc_kit": "SUPERCHARGER",
                   "exhaust": "EXHAUST", "anti_lag": "ANTI-LAG", "lsd_type": "LSD TYPE", "preset": "SETUP PRESET",
-                  "reset": "RESET TO STOCK",
+                  "reset": "RESET TO STOCK", "bore": "BORE UP", "cross": "CLOSE RATIO GEARS", "paint": "BODY COLOR",
                   "back": "BACK TO GARAGE TAB"}
         d = default_tune()
         sp = min(30, 440 // len(rows))      # 項目が多いときは行の間隔を詰める
@@ -14980,7 +14984,7 @@ class TuningScreen:
                 pygame.draw.rect(surf, (40, 60, 100) if sel else (34, 40, 56), (r.left + 20, y - sp // 2 + 1, 500, sp - 2),
                                  border_radius=7)
             label = labels.get(name) or self.NUMERIC[name][0]
-            changed = name in d and tune[name] != d[name]
+            changed = name in d and tune.get(name, d[name]) != d[name]
             col = white if sel else (gold if changed else grey)
             blit_text(surf, label, self.font_row if sp >= 26 else self.font_small, col, midleft=(r.left + 34, y))
             blit_text(surf, self._value_text(name, tune, base, drive_key), self.font_small,
@@ -14995,7 +14999,7 @@ class TuningScreen:
                      "lsd_type": "1-WAY: power only. 1.5-WAY: + some decel. 2-WAY: power + decel, stable entry, drifts well, pushes in tight turns.",
                      "preset": "One-touch setup for suspension + LSD. BALANCE / GRIP / DRIFT. Fine-tune after.",
                      "reset": "Put every setting back to stock.", "back": "Save and return to the garage."}
-        txt = help_text.get(name) or self.NUMERIC[name][4]
+        txt = help_text.get(name) or (self.NUMERIC[name][4] if name in self.NUMERIC else {"bore": "Bigger bore = more torque everywhere.", "cross": "Gears closer together: rpm drops less on upshifts, same top speed.", "paint": "Body colour."}.get(name, ""))
         # 説明は左の欄の幅で折り返す
         line, y = "", r.top + 74 + len(rows) * sp
         for word in txt.split(" "):
@@ -16319,8 +16323,8 @@ async def main():
                     sound.set_engine(settings["engine"], car.eng)
                     course_select.sync(settings)
                     tab = "courses"
-                elif k == pygame.K_ESCAPE:
-                    running = False
+                elif k == pygame.K_ESCAPE:   # ESC で終了しない (設定画面に戻る)。終了はウィンドウの × で
+                    tab = "garage"
             elif in_garage and tab == "courses":
                 r = course_select.handle_key(k, settings)
                 if r == "pick":
@@ -16358,7 +16362,10 @@ async def main():
                     if result in ("saved", "test") or (result == "back" and settings["engine"] != engine_before_builder):
                         sound.set_engine(settings["engine"], car.eng)
             elif k == pygame.K_ESCAPE:
-                running = False
+                if in_garage:
+                    tab = "cars"
+                elif not MOBILE:
+                    in_garage, tab = True, "garage"   # 走行中の ESC: 終了せずガレージへ
             elif in_garage:
                 changed = garage.handle_key(k, settings)
                 if changed == "start":
