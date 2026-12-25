@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-25d";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-25e";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -82,6 +82,45 @@ function tqTable(t, rpm) {
   return lerp(t[i][1], t[i + 1][1], f - i);
 }
 // ターボ車: 過給圧 (car.boost 0〜1) の分だけ、無過給のトルクから全開過給のトルクへ近づく
+// ===== カスタム (チューニング): 車ごとに保存 =====
+const TUNE_ITEMS = [
+  { k: "ind", name: "過給機", opts: ["純正", "ターボ 小", "ターボ 中", "ターボ 大", "スーパーチャージャー", "ツインチャージャー"] },
+  { k: "boost", name: "ブースト (ECU)", opts: ["純正", "+0.2 bar", "+0.4 bar", "+0.6 bar"] },
+  { k: "ex", name: "吸排気・マフラー", opts: ["純正", "スポーツ", "レース"] },
+  { k: "wt", name: "軽量化", opts: ["純正", "-40 kg", "-80 kg", "-130 kg"] },
+  { k: "susp", name: "足回り", opts: ["純正", "車高調", "レース"] },
+  { k: "fin", name: "ファイナル", opts: ["ロング", "やや長い", "純正", "やや短い", "ショート"] },
+  { k: "col", name: "ボディ色", opts: ["純正", "白", "黒", "赤", "青", "黄", "緑", "銀", "オレンジ", "紫"] },
+];
+const PAINT = [null, "#f2f2f2", "#141414", "#c8102e", "#1f4fb0", "#f5c800", "#1d7a3c", "#b8bec6", "#ff6a00", "#5b2a86"];
+function tuneOf(key) { try { return Object.assign({ ind: 0, boost: 0, ex: 0, wt: 0, susp: 0, fin: 2, col: 0 }, JSON.parse(localStorage.getItem("tune_" + key) || "{}")); } catch (e) { return { ind: 0, boost: 0, ex: 0, wt: 0, susp: 0, fin: 2, col: 0 }; } }
+function saveTune(key, t) { try { localStorage.setItem("tune_" + key, JSON.stringify(t)); } catch (e) {} }
+// チューニングを反映した車のデータを作る (元のデータは変えない)
+function applyTune(base) {
+  const t = tuneOf(base.key), c = Object.assign({}, base); c.base = base; c._st = null;
+  const na = base.tq_na || base.torque;                          // 過給なしのトルク
+  const exK = r => 1 + 0.035 * t.ex + 0.03 * t.ex * clamp((r - base.redline * 0.5) / (base.redline * 0.5), 0, 1);   // 吸排気: 高回転ほど効く
+  let tb = base.turbo ? Object.assign({}, base.turbo) : null;
+  if (t.ind >= 1 && t.ind <= 3) {   // ターボ: 小は早く効くが圧は低め、大は遅いけど高い
+    const z = t.ind - 1;
+    tb = { kind: "turbo", boost: [0.7, 1.0, 1.4][z], spool_start: [2200, 3000, 4000][z], spool_full: [3600, 4600, 6000][z], lag: [0.35, 0.55, 0.85][z], bov: z === 2 ? "flutter" : "blowoff" };
+  } else if (t.ind === 4) tb = { kind: "sc", boost: 0.65, spool_start: base.idle, spool_full: base.redline * 0.55, lag: 0.04, bov: null };
+  else if (t.ind === 5) tb = { kind: "twin", boost: 1.1, spool_start: 3200, spool_full: 4800, lag: 0.5, bov: "blowoff" };
+  if (tb && t.boost) tb.boost += 0.2 * t.boost;
+  if (tb) {
+    c.turbo = tb;
+    c.tq_na = na.map(([r, q]) => [r, q * exK(r)]);
+    // 圧 1 bar でトルクが 7 割増える (ノック対策で少し割り引く)
+    const g0 = base.turbo && t.ind === 0 ? null : 0.7;
+    c.torque = g0 === null ? base.torque.map(([r, q], i) => [r, q * exK(r) * (1 + 0.55 * 0.2 * t.boost / Math.max(base.turbo.boost, 0.5))]) : na.map(([r, q]) => [r, q * exK(r) * (1 + g0 * tb.boost)]);
+  } else { c.turbo = null; c.tq_na = null; c.torque = na.map(([r, q]) => [r, q * exK(r)]); }
+  c.mass = base.mass - [0, 40, 80, 130][t.wt];
+  c.grip = base.grip * [1, 1.04, 1.08][t.susp];
+  c.final = base.final * [0.88, 0.94, 1, 1.06, 1.12][t.fin];
+  c.paint = PAINT[t.col];
+  c.L = base.L || 2.5; c.r = base.r || 0.32;
+  return c;
+}
 function torqueAt(rpm) {
   if (CAR.turbo && CAR.tq_na) return lerp(tqTable(CAR.tq_na, rpm), tqTable(CAR.torque, rpm), clamp(car.boost || 0, 0, 1));
   return tqTable(CAR.torque, rpm);
@@ -325,7 +364,12 @@ function updateAudio(dt) {
   audio.squeal.gn.gain.setTargetAtTime(clamp((car.slip - 0.75) * 1.4, 0, 0.35) * clamp(v / 8, 0, 1), t, 0.05);
   audio.squeal.fl.frequency.setTargetAtTime(900 + 300 * clamp(car.slip - 0.8, 0, 1), t, 0.1);
   // ターボ: 過給圧に合わせてヒューンの高さと音量、吸気の音
-  if (audio.whistle.length && CAR.turbo) {
+  // スーパーチャージャーのギューン (回転に比例した高い音)
+  if (audio.ctx && !audio.sc) { const o = audio.ctx.createOscillator(), f2 = audio.ctx.createBiquadFilter(), gn = audio.ctx.createGain(); o.type = "sawtooth"; f2.type = "bandpass"; f2.Q.value = 6; gn.gain.value = 0; o.connect(f2); f2.connect(gn); gn.connect(audio.master); o.start(); audio.sc = { o, f2, gn }; }
+  if (audio.sc) { const on = CAR.turbo && (CAR.turbo.kind === "sc" || CAR.turbo.kind === "twin"); const fq = car.rpm / 60 * 9;
+    audio.sc.o.frequency.setTargetAtTime(fq, t, 0.03); audio.sc.f2.frequency.setTargetAtTime(fq * 1.5, t, 0.03);
+    audio.sc.gn.gain.setTargetAtTime(on ? 0.05 * clamp(car.rpm / CAR.redline, 0, 1) * (0.3 + 0.7 * input.thr) : 0, t, 0.05); }
+  if (audio.whistle.length && CAR.turbo && CAR.turbo.kind !== "sc") {
     const spin = clamp(car.boost, 0, 1.2), fq = 1600 + spin * 4800, fi = (fq - 1600) / 800, j0 = Math.floor(fi), jf = fi - j0;
     const vol = 0.26 * Math.pow(spin, 1.2) * (0.35 + 0.65 * input.thr);
     audio.whistle.forEach((w, i) => { if (!w) return; const gv = i === j0 ? (1 - jf) : i === j0 + 1 ? jf : 0; w.gn.gain.setTargetAtTime(gv * vol, t, 0.04); });
@@ -424,12 +468,15 @@ function physics(dt) {
   if (car.shiftT > 0) car.shiftT -= dt;
   // ===== ターボ: 回転が上がって排気が増えるほど過給できる。踏んでから遅れてたまる (ターボラグ)
   if (CAR.turbo) {
-    const tb = CAR.turbo, spool = clamp((car.rpm - tb.spool_start * 0.75) / (tb.spool_full - tb.spool_start * 0.75), 0, 1);
+    const tb = CAR.turbo, tsp = clamp((car.rpm - tb.spool_start * 0.75) / (tb.spool_full - tb.spool_start * 0.75), 0, 1);
+    // スーパーチャージャー: エンジンが直接回すので回転に比例して即座に効く。ツインチャージャー: 低回転はスーチャ、高回転はターボ
+    const scs = clamp((car.rpm - CAR.idle) / (CAR.redline * 0.55 - CAR.idle), 0, 1);
+    const spool = tb.kind === "sc" ? scs : tb.kind === "twin" ? Math.max(0.65 * clamp(scs * 1.6, 0, 1), tsp) : tsp;
     const target = spool * clamp(thr * 1.15, 0, 1) * (car.shiftT > 0 && TRANS !== "DCT" ? 0.3 : 1);
-    const tau = target > car.boost ? tb.lag * (1.3 - spool * 0.6) : 0.18;
+    const tau = tb.kind === "sc" ? 0.05 : target > car.boost ? tb.lag * (1.3 - spool * 0.6) * (tb.kind === "twin" && car.boost < 0.6 ? 0.15 : 1) : 0.18;
     const prev = car.boost;
     car.boost += (target - car.boost) * clamp(dt / tau, 0, 1);
-    if (prev > 0.45 && thr < 0.15 && car.prevThr >= 0.15) car.bov = true;   // アクセルを抜いた瞬間 → ブローオフ
+    if (prev > 0.45 && thr < 0.15 && car.prevThr >= 0.15 && tb.kind !== "sc") car.bov = true;   // アクセルを抜いた瞬間 → ブローオフ
   }
   car.prevThr = thr;
   // ===== 2 輪モデル: 前輪・後輪それぞれのグリップ (荷重移動・駆動方式で変わる) =====
@@ -895,7 +942,7 @@ const LOOK = {
   amg_gt3: { col: "#e8e8e8", shape: "super", wing: "big", tail: "bar", pipes: 2, w: 2.04, h: 1.24 },
   supra_gt: { col: "#c8102e", shape: "super", wing: "big", tail: "round", pipes: 2, w: 1.95, h: 1.1 },
 };
-function look() { return LOOK[CAR.key] || { col: "#b8c0c8", shape: "coupe", wing: "none", tail: "bar", pipes: 1, w: 1.75, h: 1.3 }; }
+function look() { const b = LOOK[CAR.key]; if (b && CAR.paint) return Object.assign({}, b, { col: CAR.paint }); return b || { col: "#b8c0c8", shape: "coupe", wing: "none", tail: "bar", pipes: 1, w: 1.75, h: 1.3 }; }
 function shade(hex, k) {   // 色を明るく (k>0) / 暗く (k<0)
   const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(x => Math.round(clamp(k > 0 ? x + (255 - x) * k : x * (1 + k), 0, 255)));
   return `rgb(${c[0]},${c[1]},${c[2]})`;
@@ -1151,6 +1198,7 @@ function menuScreen() {
     g.fillStyle = "#667"; g.fillText("ver " + VER, W / 2, H * 0.9);
     return;
   }
+  if (menu === "tune") { tuneScreen(u, x0, x1, y0, yb); return; }
   const isC = menu === "course";
   g.fillStyle = "#0c0d11"; g.fillRect(0, 0, W, H);
   // 上の段: 戻る / 見出し / 絞り込みタブ
@@ -1259,12 +1307,49 @@ function menuScreen() {
   const by2 = yb - u * 6.5;
   if (isC) { const go = { x: px, y: by2, w: pw, h: u * 6.5, act: "go" }; luxBtn(go, "COURSE  ▶", true); menuRects.push(go); }
   else {
-    const tr = { x: px, y: by2, w: pw * 0.22, h: u * 6.5, act: "trans" }; luxBtn(tr, TRANS, false); menuRects.push(tr);
-    const ty = { x: px + pw * 0.24, y: by2, w: pw * 0.38, h: u * 6.5, act: "tire" }; luxBtn(ty, TIRES[TIRE].name, false); menuRects.push(ty);
+    const tr = { x: px, y: by2, w: pw * 0.17, h: u * 6.5, act: "trans" }; luxBtn(tr, TRANS, false); menuRects.push(tr);
+    const ty = { x: px + pw * 0.19, y: by2, w: pw * 0.25, h: u * 6.5, act: "tire" }; luxBtn(ty, TIRES[TIRE].name, false); menuRects.push(ty);
+    const cu = { x: px + pw * 0.46, y: by2, w: pw * 0.2, h: u * 6.5, act: "tune" }; luxBtn(cu, "CUSTOM", false); menuRects.push(cu);
     g.fillStyle = "#8c867c"; g.font = `${Math.round(u * 1.3)}px sans-serif`; g.textAlign = "center";
     g.fillText("ミッション", tr.x + tr.w / 2, by2 - u * 1); g.fillText("タイヤ", ty.x + ty.w / 2, by2 - u * 1);
-    const go = { x: px + pw * 0.64, y: by2, w: pw * 0.36, h: u * 6.5, act: "go" }; luxBtn(go, "DRIVE ▶", true); menuRects.push(go);
+    const go = { x: px + pw * 0.68, y: by2, w: pw * 0.32, h: u * 6.5, act: "go" }; luxBtn(go, "DRIVE ▶", true); menuRects.push(go);
   }
+}
+function tuneScreen(u, x0, x1, y0, yb) {
+  g.fillStyle = "#0c0d11"; g.fillRect(0, 0, W, H);
+  const base = menuSel.car, t = tuneOf(base.key), c = applyTune(base), st = carStats(c), st0 = carStats(base);
+  const bk = { x: x0, y: y0, w: u * 5, h: u * 5, act: "tback" }; g.fillStyle = "#c8a564"; g.font = `${Math.round(u * 3)}px sans-serif`; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText("‹", x0 + u, y0 + u * 2.4); menuRects.push(bk);
+  g.fillStyle = "#ece6da"; g.font = `300 ${Math.round(u * 3.2)}px sans-serif`; if (g.letterSpacing !== undefined) g.letterSpacing = Math.round(u * 0.5) + "px";
+  g.fillText("CUSTOM", x0 + u * 4.5, y0 + u * 2.2); if (g.letterSpacing !== undefined) g.letterSpacing = "0px";
+  g.fillStyle = "#8c867c"; g.font = `${Math.round(u * 1.7)}px sans-serif`; g.fillText(carName(base), x0 + u * 22, y0 + u * 2.4);
+  // 左: 項目ごとに ◀ 値 ▶
+  const lx = x0, lw = (x1 - x0) * 0.56, ly = y0 + u * 6.5, rh = (yb - ly - u * 0.5) / TUNE_ITEMS.length;
+  TUNE_ITEMS.forEach((it, i) => {
+    const y = ly + i * rh, cy2 = y + rh / 2, v = t[it.k];
+    g.fillStyle = i % 2 ? "#121318" : "#15161c"; g.fillRect(lx, y, lw, rh - 2);
+    g.textAlign = "left"; g.fillStyle = "#a8a49e"; g.font = `${Math.round(Math.min(u * 1.9, rh * 0.42))}px sans-serif`; g.fillText(it.name, lx + u * 1.5, cy2);
+    const ax = lx + lw * 0.42, aw = lw * 0.58 - u;
+    const L1 = { x: ax, y: y + 2, w: u * 5, h: rh - 6, act: "tv", k: it.k, d: -1, n: it.opts.length }, R1 = { x: ax + aw - u * 5, y: y + 2, w: u * 5, h: rh - 6, act: "tv", k: it.k, d: 1, n: it.opts.length };
+    g.fillStyle = "#c8a564"; g.textAlign = "center"; g.font = `bold ${Math.round(Math.min(u * 2.2, rh * 0.5))}px sans-serif`;
+    g.fillText("◀", L1.x + L1.w / 2, cy2); g.fillText("▶", R1.x + R1.w / 2, cy2);
+    g.fillStyle = v === (it.k === "fin" ? 2 : 0) ? "#ece6da" : "#ffd27a"; g.font = `bold ${Math.round(Math.min(u * 1.9, rh * 0.42))}px sans-serif`;
+    g.fillText(it.opts[v], ax + aw / 2, cy2);
+    if (it.k === "col" && PAINT[v]) { g.fillStyle = PAINT[v]; g.fillRect(ax + aw / 2 + g.measureText(it.opts[v]).width / 2 + u, cy2 - u * 0.8, u * 1.6, u * 1.6); }
+    menuRects.push(L1, R1);
+  });
+  // 右: 変わった数値 (純正 → カスタム)
+  const px = lx + lw + u * 1.5, pw = x1 - px;
+  g.fillStyle = "#13141a"; g.fillRect(px, ly, pw, yb - ly - u * 7.5); g.strokeStyle = "#2a2a30"; g.strokeRect(px, ly, pw, yb - ly - u * 7.5);
+  const rows = [["馬力", st0.ps, st.ps, " PS"], ["トルク", st0.nm, st.nm, " Nm"], ["重さ", base.mass, c.mass, " kg"], ["パワー比", st0.pt, st.pt, " PS/t"]];
+  g.font = `${Math.round(u * 1.9)}px sans-serif`;
+  rows.forEach(([k, a, b2, un], i) => { const yy = ly + u * 3 + i * u * 4.2; g.textAlign = "left"; g.fillStyle = "#bbb"; g.fillText(k, px + u * 1.5, yy);
+    g.textAlign = "right"; g.fillStyle = "#777"; g.fillText(a + un, px + pw * 0.62, yy); g.fillStyle = b2 === a ? "#ece6da" : (k === "重さ" ? b2 < a : b2 > a) ? "#7fe08a" : "#ff8a7a"; g.fillText("→ " + b2 + un, px + pw - u * 1.2, yy); });
+  g.textAlign = "left"; g.fillStyle = "#c8a564"; g.font = `${Math.round(u * 1.6)}px sans-serif`;
+  const tb = c.turbo; g.fillText(tb ? (tb.kind === "sc" ? "スーチャ: 踏んだ瞬間から効く" : tb.kind === "twin" ? "ツイン: 低回転スーチャ+高回転ターボ" : "ターボ " + tb.boost.toFixed(1) + " bar / " + (tb.spool_full / 1000).toFixed(1) + "k で全開") : "NA (自然吸気)", px + u * 1.5, ly + u * 19.5);
+  g.fillText("空転しやすさ: " + st.spinTx + "   グリップ: " + st.gripTx, px + u * 1.5, ly + u * 22.5);
+  const by2 = yb - u * 6.5;
+  const rs = { x: px, y: by2, w: pw * 0.34, h: u * 6.5, act: "treset" }; luxBtn(rs, "リセット", false); menuRects.push(rs);
+  const go = { x: px + pw * 0.38, y: by2, w: pw * 0.62, h: u * 6.5, act: "go" }; luxBtn(go, "DRIVE ▶", true); menuRects.push(go);
 }
 function luxBtn(r, label, main) {
   g.fillStyle = main ? "#c8a564" : "#16171c"; g.fillRect(r.x, r.y, r.w, r.h);
@@ -1281,7 +1366,11 @@ function menuTap(p) {
     else if (r.act === "trans") nextTrans();
     else if (r.act === "tire") TIRE = (TIRE + 1) % TIRES.length;
     else if (r.act === "pick") { if (menuSel[menu] === r.c && !menuDrag?.moved) { menuSel[menu] = r.c; menuTap({ x: -1, y: -1, go: true }); } else menuSel[menu] = r.c; }
-    else if (r.act === "go") goMenu();
+    else if (r.act === "go") { if (menu === "tune") menu = "car"; goMenu(); }
+    else if (r.act === "tune") menu = "tune";
+    else if (r.act === "tback") menu = "car";
+    else if (r.act === "tv") { const tt = tuneOf(menuSel.car.key); tt[r.k] = (tt[r.k] + r.d + r.n) % r.n; saveTune(menuSel.car.key, tt); }
+    else if (r.act === "treset") saveTune(menuSel.car.key, {});
     return;
   }
   if (p.go) goMenu();
@@ -1289,7 +1378,7 @@ function menuTap(p) {
 function goMenu() {
   const sel = menuSel[menu]; if (!sel) return;
   if (menu === "course") { setCourse(sel); menu = "car"; menuScroll = 0; }
-  else { CAR = sel; CAR.L = CAR.L || 2.5; CAR.r = CAR.r || 0.32; loadCarSound(CAR); resetCar(0); started = true; menu = null; }
+  else { CAR = applyTune(sel); loadCarSound(CAR); resetCar(0); started = true; menu = null; }
 }
 function start() { if (!started && menu === "title" && DATA) menuTap({ x: 0, y: 0 }); }
 cv.addEventListener("wheel", e => { if (!started) { menuScroll += e.deltaY * DPR; e.preventDefault(); } }, { passive: false });
