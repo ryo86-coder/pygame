@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-26a";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-26b";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -1513,16 +1513,31 @@ function goMenu() {
 function start() { if (!started && menu === "title" && DATA) menuTap({ x: 0, y: 0 }); }
 cv.addEventListener("wheel", e => { if (!started) { menuScroll += e.deltaY * DPR; e.preventDefault(); } }, { passive: false });
 let last = performance.now(), acc = 0;
+// エラーが起きたら画面に出す (固まったときに原因を知るため)。画面をタップすれば消える
+let lastErr = null;
+window.addEventListener("error", e => { lastErr = (e.message || "error") + " @" + (e.lineno || "?"); });
+window.addEventListener("unhandledrejection", e => { lastErr = "promise: " + (e.reason && e.reason.message || e.reason); });
+cv.addEventListener("pointerdown", () => { if (lastErr) lastErr = null; });
+function drawErr() {
+  if (!lastErr) return; const g = cv.getContext("2d"); g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = "rgba(120,0,0,0.85)"; g.fillRect(0, 0, cv.width, 40 * DPR); g.fillStyle = "#fff"; g.font = `${14 * DPR}px sans-serif`;
+  g.textAlign = "left"; g.textBaseline = "middle"; g.fillText("エラー: " + lastErr + "  (スクショ送ってね)", 10 * DPR, 20 * DPR); g.restore();
+}
 function frame(now) {
+  requestAnimationFrame(frame);   // 先に次のフレームを頼む: 途中でエラーが出ても止まらない
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!started) menuScreen();
-  else {
-    acc += dt; const h = 1 / 120;
-    while (acc >= h) { physics(h); acc -= h; }
-    updateAudio(dt);
-    render(); hud();
-  }
-  requestAnimationFrame(frame);
+  try {
+    if (!started) menuScreen();
+    else {
+      acc += dt; const h = 1 / 120; let n = 0;
+      while (acc >= h && n++ < 12) { physics(h); acc -= h; }
+      if (acc > h) acc = 0;
+      if (!isFinite(car.v) || !isFinite(car.x) || !isFinite(car.s)) { lastErr = "physics NaN (" + CAR.key + ")"; resetCar(car.s || 0); }
+      updateAudio(dt);
+      render(); hud();
+    }
+  } catch (e) { lastErr = e.message + " " + ((e.stack || "").split("\n")[1] || "").trim().slice(-40); }
+  drawErr();
 }
 fetch("data.json?v=" + VER).then(r => r.json()).then(d => { DATA = d; setCourse(d.courses[0]); T = null; }).catch(e => { loadErr = String(e); });
 requestAnimationFrame(frame);
