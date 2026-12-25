@@ -401,7 +401,13 @@ def default_tune():
     return {"map": [1.0] * MAP_POINTS, "throttle_map": 1, "rev_limit": 0, "boost": 1.0, "final": 1.0,
             "weight": 0, "tire": 0, "wing": 0.0, "brake_bias": None, "brake_power": 1.0, "springs": 1.0,
             "sc_kit": 0, "camber_f": -1.0, "camber_r": -1.0, "arb_f": 1.0, "arb_r": 1.0, "exhaust": 0, "anti_lag": 0,
-            "fuel_tank": 0, "fuel_fill": 1.0, "lsd_type": 0, "lsd_lock": 0.5}
+            "fuel_tank": 0, "fuel_fill": 1.0, "lsd_type": 0, "lsd_lock": 0.5, "bore": 0, "cross": 0, "paint": 0}
+
+
+# ボディの色 (チューニングで塗り替え)。0 = 純正
+PAINTS = [("STOCK", None), ("WHITE", (240, 240, 240)), ("BLACK", (22, 22, 24)), ("RED", (200, 16, 46)), ("BLUE", (31, 79, 176)),
+          ("YELLOW", (245, 200, 0)), ("GREEN", (29, 122, 60)), ("SILVER", (184, 190, 198)), ("ORANGE", (255, 106, 0)), ("PURPLE", (91, 42, 134))]
+PAINT_OVERRIDE = {}   # 車の key -> 色 (塗り替えた車だけ)
 
 
 # LSD の種類: (名前, 減速側の効き)。0 = 純正のまま / OPEN = LSD なし
@@ -480,6 +486,14 @@ def apply_tune(base, tune):
         lk = float(t.get("lsd_lock", 0.5))
         ch["lsd"], ch["diff_lock"] = 0.2 + 0.8 * lk, 0.45 + 0.5 * lk
         ch["lsd_decel"] = LSD_TYPES[lt][1] * (0.2 + 0.8 * lk)
+    # ボアアップ: 排気量を上げてトルクを増やす (1 段で +8%)
+    if int(t.get("bore", 0)):
+        e["peak_torque"] = base["peak_torque"] * (1 + 0.08 * int(t["bore"]))
+    # クロスミッション: 一番上のギアはそのままで、各ギアの間を詰める (変速しても回転が落ちにくい)
+    if int(t.get("cross", 0)) and ch.get("gears"):
+        top, ex = ch["gears"][-1], 1 - 0.14 * int(t["cross"])
+        ch["gears"] = [round(top * (g / top) ** ex, 3) for g in ch["gears"]]
+    e["paint"] = PAINTS[int(t.get("paint", 0)) % len(PAINTS)][1]
     e["chassis"] = ch
     e["throttle_gamma"] = THROTTLE_MAPS[t["throttle_map"]][1]
     e["brake_bias"] = t["brake_bias"]
@@ -3005,6 +3019,10 @@ class Car:
         self.trans = TRANSMISSIONS[trans] if trans != "dual" else _DUAL_DCT
         self.tune = tune
         self.eng = apply_tune(ENGINES[engine], tune)   # チューニングを反映した値
+        if self.eng.get("paint"):
+            PAINT_OVERRIDE[engine] = self.eng["paint"]
+        else:
+            PAINT_OVERRIDE.pop(engine, None)
         self.ch = dict(DEFAULT_CHASSIS, **self.eng.get("chassis", {}))
         if "brake_force" not in ENGINES[engine].get("chassis", {}):
             # ブレーキ力を決めていない車: 重い車ほど大きいブレーキが付いている (どの車も 0.9G 以上は止まれる)
@@ -10963,6 +10981,8 @@ def wheel_size(shape):
 
 def car_color(key):
     """車ごとのボディの色 (決まっていなければ名前から作る)"""
+    if key in PAINT_OVERRIDE:
+        return PAINT_OVERRIDE[key]
     if key in CAR_COLORS:
         return CAR_COLORS[key]
     rng = random.Random(key)
@@ -12463,6 +12483,26 @@ class HUD:
         st = self.style
         self.tach.draw_face(surf)
         cx, cy = TACH_CENTER
+        # 回転のゲージ: 上がるにつれて緑 → 黄 → 赤 (シフトする回転で赤)。赤い印がシフトする回転
+        shift_r = self.eng["redline"] - 400
+        r_band = TACH_R + 7
+        r_now = min(car.rpm, self.tach.max)
+        rr = 0.0
+        while rr < r_now:
+            r2 = min(rr + 120.0, r_now)
+            k = rr / max(shift_r, 1)
+            if k >= 1:
+                col = (255, 42, 42)
+            elif k > 0.75:
+                col = (255, int(220 - (k - 0.75) * 4 * 140), 40)
+            elif k > 0.45:
+                col = (int(80 + (k - 0.45) / 0.3 * 175), 220, 60)
+            else:
+                col = (60, 207, 90)
+            pygame.draw.line(surf, col, polar(cx, cy, r_band, self.tach.angle(rr)), polar(cx, cy, r_band, self.tach.angle(r2)), 7)
+            rr = r2
+        a_s = self.tach.angle(shift_r)
+        pygame.draw.line(surf, (255, 42, 42), polar(cx, cy, r_band - 7, a_s), polar(cx, cy, r_band + 7, a_s), 3)
         rpm_col = self.RED if car.rpm >= self.eng["redline"] else st["digits"]
         blit_text(surf, f"{int(car.rpm):,}", self.font_rpm, rpm_col, center=(cx, cy + 96))
         blit_text(surf, "rpm", self.font_small, st["caption"], center=(cx, cy + 128))
@@ -14740,10 +14780,12 @@ class TuningScreen:
         elif not base.get("supercharger") and not base.get("chassis", {}).get("bike"):
             rows.append("sc_kit")     # NA 車にはスーパーチャージャーを付けられる
         rows += ["exhaust"]
+        if not base.get("ev"):
+            rows.append("bore")
         if base.get("turbo"):
             rows.append("anti_lag")
-        return rows + ["final", "weight", "fuel_tank", "fuel_fill", "tire", "wing", "brake_bias", "brake_power",
-                       "springs", "arb_f", "arb_r", "camber_f", "camber_r", "lsd_type", "lsd_lock", "preset", "reset", "back"]
+        return rows + ["final", "cross", "weight", "fuel_tank", "fuel_fill", "tire", "wing", "brake_bias", "brake_power",
+                       "springs", "arb_f", "arb_r", "camber_f", "camber_r", "lsd_type", "lsd_lock", "paint", "preset", "reset", "back"]
 
     def handle_key(self, key, tune, base, drive_key):
         """戻り値: "back" / "changed" / None"""
@@ -14778,6 +14820,10 @@ class TuningScreen:
                 tune[name] = clamp(tune.get(name, 0) + d, 0, len(EXHAUSTS) - 1)
             elif name == "anti_lag":
                 tune[name] = 1 - int(tune.get(name, 0))
+            elif name in ("bore", "cross"):
+                tune[name] = clamp(int(tune.get(name, 0)) + d, 0, 2)
+            elif name == "paint":
+                tune[name] = (int(tune.get(name, 0)) + d) % len(PAINTS)
             elif name == "lsd_type":
                 tune[name] = (int(tune.get(name, 0)) + d) % len(LSD_TYPES)
             elif name == "preset":   # おまかせセッティング: 選ぶと足回りと LSD をまとめて変える
@@ -14813,7 +14859,13 @@ class TuningScreen:
         if name == "preset":
             i = getattr(self, "preset_i", -1)
             return "LEFT/RIGHT: BALANCE / GRIP / DRIFT" if i < 0 else SETUP_PRESETS[i][0] + "   (applied)"
-        v = tune[name]
+        v = tune.get(name, 0)
+        if name == "bore":
+            return ["STOCK", "BORE UP +8% torque", "BIG BORE +16% torque"][int(v)]
+        if name == "cross":
+            return ["STOCK", "CLOSE RATIO", "SUPER CLOSE"][int(v)] + ("   (gears closer together)" if v else "")
+        if name == "paint":
+            return PAINTS[int(v) % len(PAINTS)][0]
         if name == "map":
             n = sum(1 for m in v if m != 1.0)
             return "ENTER: edit curve" + (f"   ({n} points changed)" if n else "   (stock)")
