@@ -16292,6 +16292,13 @@ async def main():
     sound_dirty = False
     was_garage = in_garage
     while running:
+        # 1 コマが 10 秒以上終わらない (固まった) ときは、どこで止まっているかを crash_log.txt に書く
+        if globals().get("CRASH_FH") is not None:
+            try:
+                import faulthandler
+                faulthandler.dump_traceback_later(10, file=CRASH_FH)
+            except Exception:
+                pass
         try:
             if sound_dirty and tab != "tuning":
                 screen.fill((10, 12, 16))
@@ -16627,15 +16634,29 @@ async def main():
                 running = False
         except Exception as _e:   # 1 コマの中でエラーが出ても落とさない: 記録して画面に出し、続ける
             _crash_note(_e)
+            # エラーの中身を画面に大きく出す (スクショを送ってもらえるように)。同じ画面で何度も出るなら別の画面へ逃がす
+            import traceback as _tb
+            _lines = ["ERROR (please send a screenshot)", f"{type(_e).__name__}: {_e}"[:110]]
+            _lines += [l.strip()[:110] for l in _tb.format_exc().splitlines()[-9:-1]]
             try:
-                hud.flash_message("ERROR: " + str(_e)[:60] + "  (see crash_log.txt)", 4.0)
-            except Exception:
-                pass
-            try:
+                screen.fill((60, 8, 8))
+                _f = pygame.font.Font(None, 26)
+                for _n, _l in enumerate(_lines):
+                    screen.blit(_f.render(_l, True, (255, 235, 235)), (30, 30 + _n * 30))
+                screen.blit(_f.render("Returning to the garage in 4 s...", True, (255, 210, 120)), (30, 40 + len(_lines) * 30))
                 pygame.display.flip()
             except Exception:
                 pass
-            await asyncio.sleep(0.05)
+            _t_end = time.time() + 4.0
+            while time.time() < _t_end:
+                pygame.event.pump()
+                await asyncio.sleep(0.05)
+            pygame.event.clear()
+            if in_garage and tab in ("tuning", "garage"):
+                tab = "cars"
+            elif not MOBILE:
+                in_garage, tab = True, "garage"
+            clock.tick()
 
     sound.stop()
     for th in _SAVE_THREADS:   # 保存の書き出しが終わるのを待ってから閉じる
@@ -16652,6 +16673,7 @@ if __name__ == "__main__":
         _fh = open(os.path.join(_fh_dir, "crash_log.txt"), "a", encoding="utf-8")
         _fh.write(time.strftime("--- start %Y-%m-%d %H:%M:%S ---\n")); _fh.flush()
         faulthandler.enable(_fh, all_threads=True)
+        globals()["CRASH_FH"] = _fh
     except Exception:
         pass
     try:
