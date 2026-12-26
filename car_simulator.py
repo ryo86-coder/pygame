@@ -14865,6 +14865,8 @@ class TuningScreen:
 
     def handle_key(self, key, tune, base, drive_key):
         """戻り値: "back" / "changed" / None"""
+        for _k, _v in default_tune().items():   # 古い保存データには新しい項目が無いので、純正の値で埋める
+            tune.setdefault(_k, _v)
         rows = self.rows(base)
         self.row = min(self.row, len(rows) - 1)
         name = rows[self.row]
@@ -14935,7 +14937,7 @@ class TuningScreen:
         if name == "preset":
             i = getattr(self, "preset_i", -1)
             return "LEFT/RIGHT: BALANCE / GRIP / DRIFT" if i < 0 else SETUP_PRESETS[i][0] + "   (applied)"
-        v = tune.get(name, 0)
+        v = tune.get(name, default_tune().get(name, 0))
         if name == "bore":
             return ["STOCK", "BORE UP +8% torque", "BIG BORE +16% torque"][int(v)]
         if name == "cross":
@@ -14992,6 +14994,8 @@ class TuningScreen:
         return ""
 
     def draw(self, surf, engine_key, tune, drive_key, car):
+        for _k, _v in default_tune().items():
+            tune.setdefault(_k, _v)
         base = ENGINES[engine_key]
         tuned = apply_tune(base, tune)
         r = self.RECT
