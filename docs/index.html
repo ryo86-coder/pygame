@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-26b";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-26c";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -719,6 +719,8 @@ function physics(dt) {
 
 // ---------- 描画 (疑似 3D の道路) ----------
 const SKY1 = "#5b8fd1", SKY2 = "#bcd6ee", FOG = [178, 200, 214];
+const FOG_DAY = [178, 200, 214], FOG_EVE = [214, 170, 140];
+let EVE = false;   // 夕方のコース (峠): 空がオレンジ、太陽が低い
 function fogc(rgb, z) {
   const f = clamp(z / 900, 0, 1) ** 1.3;
   return `rgb(${Math.round(lerp(rgb[0], FOG[0], f))},${Math.round(lerp(rgb[1], FOG[1], f))},${Math.round(lerp(rgb[2], FOG[2], f))})`;
@@ -791,14 +793,20 @@ function renderInner() {
   if (!SPR.trees) buildSprites();
   const snowy = SURF === "snow";
   const sky = g.createLinearGradient(0, -H * 0.1, 0, horizon);
-  sky.addColorStop(0, snowy ? "#7d97b5" : "#3f78c8"); sky.addColorStop(0.6, snowy ? "#b9c8d8" : "#8db6e6"); sky.addColorStop(1, snowy ? "#dfe6ee" : "#cfe0ef");
+  if (EVE) { sky.addColorStop(0, "#27355f"); sky.addColorStop(0.45, "#8a5a7a"); sky.addColorStop(0.8, "#e88a5a"); sky.addColorStop(1, "#f7c98a"); }
+  else { sky.addColorStop(0, snowy ? "#7d97b5" : "#2f6cc0"); sky.addColorStop(0.6, snowy ? "#b9c8d8" : "#86b2e4"); sky.addColorStop(1, snowy ? "#dfe6ee" : "#d6e6f2"); }
   g.fillStyle = sky; g.fillRect(-W * 0.1, -H * 0.1, W * 1.2, horizon + 2 + H * 0.1);
   let headAbs = 0; { const k = Math.floor(car.s / T.seg); headAbs = mapHead[k] + car.psi; }
   // 太陽 (決まった方角にある)
   { const sa = ((headAbs - 0.8) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-    if (Math.abs(sa) < 1.2) { const sx = W / 2 - sa / 0.8 * W * 0.5, sy = horizon - H * 0.3;
-      const sg = g.createRadialGradient(sx, sy, 0, sx, sy, H * 0.35); sg.addColorStop(0, "rgba(255,250,230,0.95)"); sg.addColorStop(0.06, "rgba(255,245,215,0.8)"); sg.addColorStop(0.25, "rgba(255,235,200,0.18)"); sg.addColorStop(1, "rgba(255,235,200,0)");
-      g.fillStyle = sg; g.fillRect(sx - H * 0.35, sy - H * 0.35, H * 0.7, H * 0.7); } }
+    if (Math.abs(sa) < 1.2) { const sx = W / 2 - sa / 0.8 * W * 0.5, sy = horizon - H * (EVE ? 0.07 : 0.3), sr = H * (EVE ? 0.6 : 0.35);
+      const sg = g.createRadialGradient(sx, sy, 0, sx, sy, sr);
+      if (EVE) { sg.addColorStop(0, "rgba(255,240,200,1)"); sg.addColorStop(0.05, "rgba(255,200,120,0.95)"); sg.addColorStop(0.2, "rgba(255,150,80,0.35)"); sg.addColorStop(1, "rgba(255,120,60,0)"); }
+      else { sg.addColorStop(0, "rgba(255,250,230,0.95)"); sg.addColorStop(0.06, "rgba(255,245,215,0.8)"); sg.addColorStop(0.25, "rgba(255,235,200,0.18)"); sg.addColorStop(1, "rgba(255,235,200,0)"); }
+      g.fillStyle = sg; g.fillRect(sx - sr, sy - sr, sr * 2, sr * 2); } }
+  // 地平線のもや (遠くが明るく霞む)
+  { const hz = g.createLinearGradient(0, horizon - H * 0.12, 0, horizon); hz.addColorStop(0, "rgba(255,255,255,0)"); hz.addColorStop(1, EVE ? "rgba(255,190,130,0.45)" : "rgba(235,242,250,0.4)");
+    g.fillStyle = hz; g.fillRect(-W * 0.1, horizon - H * 0.12, W * 1.2, H * 0.12); }
   // 雲: 向きで横に流れる
   { const cw = W * 2.4, ox = ((-headAbs / (2 * Math.PI)) * cw % cw + cw) % cw, ch = horizon * 0.75;
     g.globalAlpha = snowy ? 0.6 : 0.9; g.drawImage(SPR.clouds, ox - cw, horizon - ch - H * 0.04, cw, ch); g.drawImage(SPR.clouds, ox, horizon - ch - H * 0.04, cw, ch); g.globalAlpha = 1; }
@@ -812,9 +820,9 @@ function renderInner() {
     g.fillStyle = col; g.beginPath(); g.moveTo(0, horizon + 1); for (const [x, y] of pts2) g.lineTo(x, y); g.lineTo(W, horizon + 1); g.fill();
     if (cap) { g.fillStyle = cap; g.beginPath(); for (const [x, y] of pts2) { const top = horizon - H * (base + amp * 0.45); if (y < top) { g.moveTo(x - W / 120, top); g.lineTo(x, y); g.lineTo(x + W / 120, top); } } g.fill(); }
   };
-  ridge(snowy ? "#a9b6c6" : "#97adc4", 0.09, 0.06, 0.6, 1, snowy || T.key === "turnpike" ? "#eef2f7" : null);
-  ridge(snowy ? "#8796a6" : "#6f8da2", 0.06, 0.035, 0.8, 4, snowy ? "#dde4ec" : null);
-  ridge(snowy ? "#5c6e66" : "#3f6446", 0.03, 0.012, 1.0, 7, null);
+  ridge(snowy ? "#a9b6c6" : EVE ? "#9c7f95" : "#97adc4", 0.09, 0.06, 0.6, 1, snowy || T.key === "turnpike" ? "#eef2f7" : null);
+  ridge(snowy ? "#8796a6" : EVE ? "#6e5a78" : "#6f8da2", 0.06, 0.035, 0.8, 4, snowy ? "#dde4ec" : null);
+  ridge(snowy ? "#5c6e66" : EVE ? "#3d3f4a" : "#3f6446", 0.03, 0.012, 1.0, 7, null);
   // 遠くの森の帯 (でこぼこ)
   g.fillStyle = snowy ? "#566a5e" : "#355a3a"; g.beginPath(); g.moveTo(0, horizon + 1);
   for (let x = 0; x <= W; x += W / 120) { const a = headAbs * 1.0 + (x / W - 0.5) * 1.6; g.lineTo(x, horizon - H * (0.004 + 0.006 * Math.abs(Math.sin(a * 60)) + 0.004 * Math.sin(a * 23))); }
@@ -1125,16 +1133,28 @@ let mapHead = null;
 
 // ---------- HUD とタッチ操作の表示 ----------
 function fmt(t) { if (t === null || t === undefined) return "--:--.---"; const m = Math.floor(t / 60), s = t - m * 60; return m + ":" + (s < 10 ? "0" : "") + s.toFixed(3); }
+// ガラス風のパネル (半透明の黒 + 上の縁だけ明るい)
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+function glass(x, y, w, h, r, on) {
+  const gr = g.createLinearGradient(0, y, 0, y + h);
+  if (on) { gr.addColorStop(0, "rgba(226,190,120,0.95)"); gr.addColorStop(1, "rgba(170,130,70,0.95)"); }
+  else { gr.addColorStop(0, "rgba(34,38,48,0.62)"); gr.addColorStop(1, "rgba(10,12,16,0.62)"); }
+  g.fillStyle = gr; rr(x, y, w, h, r); g.fill();
+  g.strokeStyle = on ? "rgba(255,235,190,0.9)" : "rgba(255,255,255,0.16)"; g.lineWidth = 1.2 * DPR; g.stroke();
+  g.strokeStyle = on ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.28)"; g.beginPath(); g.moveTo(x + r, y + 1 * DPR); g.lineTo(x + w - r, y + 1 * DPR); g.stroke();
+}
 function btn(r, label, on) {
-  g.fillStyle = on ? "rgba(255,255,255,0.45)" : "rgba(20,20,20,0.45)"; g.strokeStyle = "rgba(255,255,255,0.7)"; g.lineWidth = 2 * DPR;
-  g.beginPath(); g.roundRect ? g.roundRect(r.x, r.y, r.w, r.h, 8 * DPR) : g.rect(r.x, r.y, r.w, r.h); g.fill(); g.stroke();
-  g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+  glass(r.x, r.y, r.w, r.h, Math.min(r.h, r.w) * 0.28, on);
+  g.fillStyle = on ? "#1a140a" : "#f2efe8"; g.textAlign = "center"; g.textBaseline = "middle";
   let fs = r.h * 0.42; g.font = `bold ${Math.round(fs)}px sans-serif`;
   while (g.measureText(label).width > r.w * 0.86 && fs > 6) { fs *= 0.9; g.font = `bold ${Math.round(fs)}px sans-serif`; }
   g.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
 }
 function hud() {
   const L = layout(), u = L.u;
+  // 速さに応じて周りが少し暗くなる (スピード感)
+  { const k = clamp((Math.abs(car.v) * 3.6 - 60) / 160, 0, 1) * 0.45 + 0.12, vg = g.createRadialGradient(W / 2, H * 0.45, H * 0.35, W / 2, H * 0.45, W * 0.7);
+    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, `rgba(0,0,0,${k})`); g.fillStyle = vg; g.fillRect(0, 0, W, H); }
   g.textBaseline = "alphabetic";
   // ===== タコメーター (丸い回転計)。真ん中に速度とギア =====
   const kmh = Math.abs(car.v) * 3.6;
@@ -1191,50 +1211,70 @@ function hud() {
     g.fillStyle = `rgba(255,210,90,${Math.min(1, car.newRec)})`; g.fillText("NEW RECORD  " + fmt(car.lastLap), W / 2, H * 0.3);
   }
   // ラップ・区間
-  g.textAlign = "left"; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(SA.l + u * 2, SA.t + u * 8, u * 25, u * 12.5);
-  g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 2.6)}px monospace`;
-  const now = performance.now() / 1000;
-  g.fillText("LAP  " + fmt(car.lapStart === null ? 0 : now - car.lapStart), SA.l + u * 3, SA.t + u * 11);
-  g.fillText("LAST " + fmt(car.lastLap), SA.l + u * 3, SA.t + u * 14);
-  g.fillText("BEST " + fmt(car.best), SA.l + u * 3, SA.t + u * 17);
-  g.font = `bold ${Math.round(u * 2.2)}px sans-serif`; g.fillStyle = "#ffe080";
-  g.fillText(sectionAt(car.s) + "   " + (car.s / 1000).toFixed(2) + " / " + (LEN / 1000).toFixed(1) + " km", SA.l + u * 3, SA.t + u * 19.4);
+  g.textAlign = "left"; glass(SA.l + u * 2, SA.t + u * 8, u * 25, u * 13, u * 1.6);
+  const now = performance.now() / 1000, lx = SA.l + u * 3.4, vx = SA.l + u * 10.5;
+  const rows3 = [["LAP", fmt(car.lapStart === null ? 0 : now - car.lapStart), "#ffffff"], ["LAST", fmt(car.lastLap), "#d8d8d8"], ["BEST", fmt(car.best), "#f3cf86"]];
+  rows3.forEach(([lb, v, c], i) => { const y = SA.t + u * (11.2 + i * 3);
+    g.fillStyle = "#c8a564"; g.font = `bold ${Math.round(u * 1.5)}px sans-serif`; g.fillText(lb, lx, y);
+    g.fillStyle = c; g.font = `bold ${Math.round(u * 2.6)}px ui-monospace, Menlo, monospace`; g.fillText(v, vx, y); });
+  // 周の進み具合のバー
+  { const bx = lx, by = SA.t + u * 18.6, bw = u * 22.2, pr = clamp(car.s / LEN, 0, 1);
+    g.fillStyle = "rgba(255,255,255,0.15)"; rr(bx, by, bw, u * 0.5, u * 0.25); g.fill();
+    g.fillStyle = "#c8a564"; rr(bx, by, bw * pr, u * 0.5, u * 0.25); g.fill(); }
+  g.font = `${Math.round(u * 1.6)}px sans-serif`; g.fillStyle = "#cfc7b8";
+  g.fillText(sectionAt(car.s) + "   " + (car.s / 1000).toFixed(2) + " / " + (LEN / 1000).toFixed(1) + " km", lx, SA.t + u * 20.6);
   // ミニマップ
   const mw = u * 20, mh = H * 0.32, mx = W - SA.r - mw - u * 2, my = SA.t + u * 2;
-  g.fillStyle = "rgba(0,0,0,0.35)"; g.fillRect(mx, my, mw, mh);
+  glass(mx, my, mw, mh, u * 1.6);
   const sc = Math.min((mw - u * 2) / (mapBox.x1 - mapBox.x0), (mh - u * 2) / (mapBox.y1 - mapBox.y0));
   const ox = mx + (mw - (mapBox.x1 - mapBox.x0) * sc) / 2, oy = my + (mh - (mapBox.y1 - mapBox.y0) * sc) / 2;
-  g.strokeStyle = "#ddd"; g.lineWidth = 2 * DPR; g.beginPath();
+  g.beginPath();
   for (let i = 0; i < N; i += 8) { const [px, py] = mapPts[i]; const X = ox + (px - mapBox.x0) * sc, Y = oy + (py - mapBox.y0) * sc; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }
-  g.closePath(); g.stroke();
+  g.closePath(); g.lineJoin = "round"; g.strokeStyle = "rgba(0,0,0,0.5)"; g.lineWidth = 5 * DPR; g.stroke(); g.strokeStyle = "#ece6da"; g.lineWidth = 2.2 * DPR; g.stroke();
+  { const [sx0, sy0] = mapPts[0]; g.fillStyle = "#c8a564"; g.fillRect(ox + (sx0 - mapBox.x0) * sc - 3 * DPR, oy + (sy0 - mapBox.y0) * sc - 3 * DPR, 6 * DPR, 6 * DPR); }
   const [cpx, cpy] = mapPts[Math.floor(car.s / T.seg) % N];
-  g.fillStyle = "#ff3030"; g.beginPath(); g.arc(ox + (cpx - mapBox.x0) * sc, oy + (cpy - mapBox.y0) * sc, 4 * DPR, 0, 7); g.fill();
+  { const X = ox + (cpx - mapBox.x0) * sc, Y = oy + (cpy - mapBox.y0) * sc, pulse = 1 + 0.4 * Math.sin(performance.now() / 180);
+    g.fillStyle = "rgba(255,70,50,0.3)"; g.beginPath(); g.arc(X, Y, 7 * DPR * pulse, 0, 7); g.fill();
+    g.fillStyle = "#ff4632"; g.beginPath(); g.arc(X, Y, 4 * DPR, 0, 7); g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 1.2 * DPR; g.stroke(); }
   // ボタン
   btn(L.reset, "RESET"); btn(L.view, "VIEW"); btn(L.snd, muted ? "SOUND✕" : "SOUND"); btn(L.menu, "MENU");
   btn(L.up, "▲"); btn(L.dn, "▼"); btn(L.at, TRANS, true); btn(L.hb, "サイド", !!input.hb);
   if (TRANS === "MT" || TRANS === "SEQ") { btn(L.ht, HEELTOE ? "H&T" : "H&T", HEELTOE); g.fillStyle = HEELTOE ? "#7f7" : "#f77"; g.font = `bold ${Math.round(L.u * 1.4)}px sans-serif`; g.fillText(HEELTOE ? "ON" : "OFF", L.ht.x + L.ht.w / 2, L.ht.y + L.ht.h + L.u * 1.4); }
   // アクセル・ブレーキのバー
   for (const [r, v, col, lb] of [[L.acc, input.thr, "#30d060", "ACC"], [L.brk, input.brk, "#e04040", "BRK"]]) {
-    g.fillStyle = "rgba(20,20,20,0.45)"; g.fillRect(r.x, r.y, r.w, r.h);
-    g.fillStyle = col; g.fillRect(r.x, r.y + r.h * (1 - v), r.w, r.h * v);
-    g.strokeStyle = "rgba(255,255,255,0.8)"; g.lineWidth = 2 * DPR; g.strokeRect(r.x, r.y, r.w, r.h);
-    g.fillStyle = "#fff"; g.textAlign = "center"; g.font = `bold ${Math.round(u * 2.4)}px sans-serif`; g.fillText(lb, r.x + r.w / 2, r.y - u);
+    const rad = r.w * 0.3; glass(r.x, r.y, r.w, r.h, rad);
+    if (v > 0.01) { const fh = Math.max(r.h * v, rad * 2), gr = g.createLinearGradient(0, r.y + r.h - fh, 0, r.y + r.h);
+      gr.addColorStop(0, col); gr.addColorStop(1, col === "#30d060" ? "#147a34" : "#7a1616");
+      g.save(); rr(r.x, r.y, r.w, r.h, rad); g.clip(); g.fillStyle = gr; g.fillRect(r.x, r.y + r.h - r.h * v, r.w, r.h * v); g.restore(); }
+    // 目盛り
+    g.strokeStyle = "rgba(255,255,255,0.18)"; g.lineWidth = 1 * DPR;
+    for (let q = 1; q < 4; q++) { const y = r.y + r.h * q / 4; g.beginPath(); g.moveTo(r.x + r.w * 0.25, y); g.lineTo(r.x + r.w * 0.75, y); g.stroke(); }
+    g.fillStyle = "#f2efe8"; g.textAlign = "center"; g.font = `bold ${Math.round(u * 1.9)}px sans-serif`; g.fillText(lb, r.x + r.w / 2, r.y - u * 0.8);
+    g.font = `${Math.round(u * 1.5)}px sans-serif`; g.fillStyle = "rgba(255,255,255,0.75)"; g.fillText(Math.round(v * 100) + "%", r.x + r.w / 2, r.y + r.h - u * 1.2);
   }
   // ハンドル
   const wl = L.wheel; g.save(); g.translate(wl.x, wl.y); g.rotate(wheel.angle * Math.PI / 180);
-  g.strokeStyle = wheel.pid !== null ? "rgba(255,255,255,0.95)" : "rgba(230,230,230,0.75)"; g.lineWidth = wl.r * 0.16;
-  g.beginPath(); g.arc(0, 0, wl.r, 0, 7); g.stroke();
-  g.lineWidth = wl.r * 0.12;
-  for (const ang of [-90, 30, 150]) { const rad = ang * Math.PI / 180; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(rad) * wl.r, Math.sin(rad) * wl.r); g.stroke(); }
-  g.fillStyle = "#e03030"; g.fillRect(-wl.r * 0.08, -wl.r * 1.08, wl.r * 0.16, wl.r * 0.18);
-  g.fillStyle = "rgba(230,230,230,0.85)"; g.beginPath(); g.arc(0, 0, wl.r * 0.2, 0, 7); g.fill();
+  const act = wheel.pid !== null;
+  // スポーク (下 + 左右)
+  g.strokeStyle = act ? "rgba(70,74,84,0.95)" : "rgba(50,54,62,0.8)"; g.lineWidth = wl.r * 0.16; g.lineCap = "round";
+  for (const ang of [90, -10, 190]) { const rad = ang * Math.PI / 180; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(rad) * wl.r * 0.95, Math.sin(rad) * wl.r * 0.95); g.stroke(); }
+  g.lineCap = "butt";
+  // リム (革巻き風: 外側が暗く、内側が明るい)
+  g.lineWidth = wl.r * 0.2; g.strokeStyle = act ? "rgba(28,30,36,0.95)" : "rgba(20,22,26,0.75)"; g.beginPath(); g.arc(0, 0, wl.r, 0, 7); g.stroke();
+  g.lineWidth = wl.r * 0.05; g.strokeStyle = act ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.22)"; g.beginPath(); g.arc(0, 0, wl.r * 0.93, 0, 7); g.stroke();
+  // 真上の印
+  g.strokeStyle = "#c8a564"; g.lineWidth = wl.r * 0.2; g.beginPath(); g.arc(0, 0, wl.r, -Math.PI / 2 - 0.09, -Math.PI / 2 + 0.09); g.stroke();
+  // 真ん中
+  { const hg = g.createRadialGradient(0, -wl.r * 0.08, 0, 0, 0, wl.r * 0.3); hg.addColorStop(0, "#5a5e68"); hg.addColorStop(1, "#1c1e24");
+    g.fillStyle = hg; g.beginPath(); g.arc(0, 0, wl.r * 0.28, 0, 7); g.fill(); g.strokeStyle = "rgba(200,165,100,0.8)"; g.lineWidth = 1.5 * DPR; g.stroke(); }
   g.restore();
-  g.fillStyle = "#fff"; g.textAlign = "center"; g.font = `bold ${Math.round(u * 2.2)}px sans-serif`;
-  g.fillText((wheel.angle > 0 ? "+" : "") + Math.round(wheel.angle) + "°", wl.x, wl.y + wl.r * 0.55);
+  g.fillStyle = "#f2efe8"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `bold ${Math.round(u * 1.8)}px sans-serif`;
+  g.fillText((wheel.angle > 0 ? "+" : "") + Math.round(wheel.angle) + "°", wl.x, wl.y); g.textBaseline = "alphabetic";
   if (car.hitT > 0) { g.fillStyle = `rgba(255,255,255,${car.hitT})`; g.fillRect(0, 0, W, H); }
 }
 
 // ---------- メニュー (タイトル → コース → 車) ----------
+let titleDemo = null;
 let loadErr = null, menu = "title", menuRects = [], menuPage = 0;
 function carStats(c) {
   if (c._st) return c._st;
@@ -1260,6 +1300,7 @@ function setCourse(c) {
     for (let pass = 0; pass < 2; pass++) { const o = new Array(n); for (let i = 0; i < n; i++) { let sm = 0; for (let j = -k; j <= k; j++) sm += h2[(i + j + n) % n]; o[i] = sm / (2 * k + 1); } h2 = o; }
     let mx = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, Math.abs(h2[(i + 4) % n] - h2[i]) / (4 * c.seg));
     const sc = mx > 0.12 ? 0.12 / mx : 1; c.h = h2.map(v => v * sc); }
+  EVE = c.style === "touge" && c.surf !== "snow"; { const f = EVE ? FOG_EVE : FOG_DAY; if (FOG[0] !== f[0]) { FOG[0] = f[0]; FOG[1] = f[1]; FOG[2] = f[2]; SPR.trees = null; } }
   ROAD_HALF = c.road_half; CURB = c.curb; BARRIER = c.barrier; SURF = c.surf || null;
   mapHead = new Float32Array(N); let a = 0; for (let i = 0; i < N; i++) { mapHead[i] = a; a += T.curv[i] * T.seg; }
   // コーナーの強さ (前後 30m の最大の曲率) と、きついコーナーの手前の矢印看板
@@ -1305,14 +1346,30 @@ function menuScreen() {
   g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff";
   menuRects = [];
   if (menu === "title") {
-    g.font = `bold ${Math.round(u * 5)}px sans-serif`; g.fillText("DRIVING SIMULATOR", W / 2, H * 0.3);
-    g.font = `${Math.round(u * 2.4)}px sans-serif`; g.fillStyle = "#9cc";
-    g.fillText(DATA ? DATA.courses.length + " COURSES  ・  " + DATA.cars.length + " CARS" : "", W / 2, H * 0.42);
-    g.fillStyle = "#fff"; g.font = `bold ${Math.round(u * 3.4)}px sans-serif`;
-    g.fillText(loadErr ? "読み込みエラー: " + loadErr : DATA ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.62);
-    g.font = `${Math.round(u * 2)}px sans-serif`; g.fillStyle = "#aaa";
-    g.fillText("左下のハンドルを指で回す (±120°) / 右下のバー: アクセル・ブレーキ", W / 2, H * 0.78);
-    g.fillStyle = "#667"; g.fillText("ver " + VER, W / 2, H * 0.9);
+    // 後ろで車がコースを流している (デモ走行)
+    if (DATA) { try {
+      if (!titleDemo) { titleDemo = { ci: 0, t: 0 }; }
+      if (!T || titleDemo.t === 0) { const pick = DATA.courses[[5, 1, 9, 12][titleDemo.ci % 4] % DATA.courses.length]; setCourse(pick); if (!CAR) CAR = applyTune(DATA.cars[0]); resetCar(0); car.v = 26; }
+      titleDemo.t += 1 / 60; car.v = 26; car.s = (car.s + car.v / 60) % LEN; car.x = lerp(car.x, 0, 0.05); car.psi *= 0.9;
+      if (titleDemo.t > 14) { titleDemo.t = 0; titleDemo.ci++; }
+      render();
+    } catch (e) {} }
+    { const ov = g.createLinearGradient(0, 0, 0, H); ov.addColorStop(0, "rgba(8,10,16,0.55)"); ov.addColorStop(0.5, "rgba(8,10,16,0.35)"); ov.addColorStop(1, "rgba(8,10,16,0.85)");
+      g.fillStyle = ov; g.fillRect(0, 0, W, H); }
+    g.textAlign = "center"; g.textBaseline = "middle";
+    if (g.letterSpacing !== undefined) g.letterSpacing = Math.round(u * 1.1) + "px";
+    g.fillStyle = "#f4efe4"; g.font = `300 ${Math.round(u * 5.6)}px sans-serif`; g.fillText("DRIVING SIMULATOR", W / 2, H * 0.3);
+    if (g.letterSpacing !== undefined) g.letterSpacing = Math.round(u * 0.5) + "px";
+    g.fillStyle = "#c8a564"; g.fillRect(W / 2 - u * 12, H * 0.385, u * 24, Math.max(1, u * 0.18));
+    g.font = `${Math.round(u * 1.9)}px sans-serif`; g.fillStyle = "#d8cbb0";
+    g.fillText(DATA ? DATA.courses.length + " COURSES   ·   " + DATA.cars.length + " CARS" : "", W / 2, H * 0.45);
+    if (g.letterSpacing !== undefined) g.letterSpacing = "0px";
+    const pa = 0.55 + 0.45 * Math.sin(performance.now() / 420);
+    g.fillStyle = `rgba(255,255,255,${loadErr || !DATA ? 1 : pa})`; g.font = `bold ${Math.round(u * 3)}px sans-serif`;
+    g.fillText(loadErr ? "読み込みエラー: " + loadErr : DATA ? "タップしてスタート" : "読み込み中…", W / 2, H * 0.64);
+    g.font = `${Math.round(u * 1.7)}px sans-serif`; g.fillStyle = "rgba(230,225,215,0.75)";
+    g.fillText("左下のハンドルを指で回す (±120°)  /  右下のバー: アクセル・ブレーキ", W / 2, H * 0.8);
+    g.fillStyle = "rgba(200,190,170,0.5)"; g.font = `${Math.round(u * 1.4)}px sans-serif`; g.fillText("ver " + VER, W / 2, H * 0.9);
     return;
   }
   if (menu === "tune") { tuneScreen(u, x0, x1, y0, yb); return; }
