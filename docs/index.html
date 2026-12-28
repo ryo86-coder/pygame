@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-28e";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-28f";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -608,8 +608,10 @@ function physics(dt) {
   const betaNow = Math.abs(Math.atan2(car.vy || 0, Math.max(Math.abs(car.v), 1)));
   const tcsL = CAR.tcs ?? 0;   // 0 = 強, 1 = 弱, 2 = OFF
   // 発進 (〜70 km/h) は TCS を軽く: タイヤが少し滑るのを許して、絞りもゆるく (蹴り出しが鈍くならないように)
-  const launch = clamp(1 - (av - 3) / 17, 0, 1);
-  const kd = Math.max(0, Math.max(car.kR || 0, car.kF || 0) * Math.sign(car.v || 1)), kLim = [0.08, 0.16, 9][tcsL] + 0.12 * launch, bLim = [0.05, 0.14, 9][tcsL];
+  // パワーに応じて: パワーウェイトレシオが小さい車ほど軽く (ほとんど空転しないので邪魔しない)、大きい車はしっかり効く
+  const pwr = CAR._pwr || (CAR._pwr = maxPS(CAR) / CAR.mass * 1000), relax = clamp((380 - pwr) / 260, 0, 1);
+  const launch = clamp(1 - (av - 3) / 17, 0, 1) * (0.3 + 0.7 * relax);
+  const kd = Math.max(0, Math.max(car.kR || 0, car.kF || 0) * Math.sign(car.v || 1)), kLim = [0.08, 0.16, 9][tcsL] + 0.12 * launch + 0.05 * relax, bLim = [0.05, 0.14, 9][tcsL];
   car.tcs = tcsL < 2 && (kd > kLim || betaNow > bLim);
   if (car.tcs && av > 3) Fdrive *= clamp(1 - (kd - kLim) * 6 * (1 - 0.6 * launch) - Math.max(0, betaNow - bLim) * 8, 0.15 + 0.35 * launch, 1);
   const Feb = thr < 0.05 && av > 1 ? (car.rpm / CAR.redline) * 0.72 * m * ratio / 12 : 0;   // エンジンブレーキ (駆動輪)
