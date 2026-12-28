@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-28j";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-28k";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -308,12 +308,12 @@ function shift(d, byHand) {
   car.gear = ng; car.shiftT = SHIFT_T[TRANS];
   if (TRANS === "SEQ") {
     // レース用シーケンシャル: 上げはアクセル全開のまま点火カット → 「バッ!」と途切れて次のギアへ。下げは自動ブリッピングで「ブォン」+ 破裂音
-    shiftClack(0.55, 2600);
+    shiftClack(0.95, 2600);
     if (d > 0) { ignitionCut(0.07); if (input.thr > 0.5) playFx(Math.random() < 0.5 ? "backfire" : "pop", 0.5, 0.9 + Math.random() * 0.3); }
     else { car.blipT = 0.16; car.blipTo = Math.max(car.blipTo || 0, car.rpm); setTimeout(() => playFx("pop", 0.4, 1.1), 90); car.crackleT = 0.6; }
   } else if (TRANS === "DCT") {
     if (d > 0) { ignitionCut(0.035); playFx("dct_brap", 0.5); } else { playFx("pop", 0.35); car.crackleT = 0.3; }
-    shiftClack(0.18, 3200);
+    shiftClack(0.4, 3200);
   } else if (TRANS === "MT") {
     // MT: シーケンシャルと同じ「ガチッ」を、少し低く太く (シンクロでギアが入る「ゴクッ」)
     mtShiftSound(d);   // 「スコッ、ガコッ」
@@ -447,12 +447,12 @@ function knock(t0, vol, tones, nf, nq, ndec) {
 function mtShiftSound(d) {
   const ctx = audio.ctx; if (!ctx || muted || !audio.nb) return; const t = ctx.currentTime, r = 0.95 + Math.random() * 0.1;
   // スコッ: 軽く乾いた、空気っぽい短い音
-  knock(t, 0.35, [[1150 * r, 0.006, 0.5], [2300 * r, 0.004, 0.25]], 2200 * r, 1.2, 0.03);
+  knock(t, 0.6, [[1150 * r, 0.006, 0.5], [2300 * r, 0.004, 0.25]], 2200 * r, 1.2, 0.03);
   // ガコッ: 少し遅れて、低く中が空洞っぽい「ゴトッ」(ミッションケースに響く)
   const t2 = t + (d > 0 ? 0.13 : 0.16);
-  knock(t2, 0.6, [[190 * r, 0.018, 1.0], [430 * r, 0.012, 0.6], [760 * r, 0.007, 0.3]], 650 * r, 1.4, 0.05);
+  knock(t2, 1.0, [[190 * r, 0.018, 1.0], [430 * r, 0.012, 0.6], [760 * r, 0.007, 0.3]], 650 * r, 1.4, 0.05);
   // 重低音の「コクッ」: ギアが噛んだ瞬間、車体ごと揺れる低いドン (60〜80Hz、短く太く)
-  knock(t2 + 0.004, 0.95, [[72 * r, 0.03, 1.0], [110 * r, 0.02, 0.55]], 160, 1.0, 0.04);
+  knock(t2 + 0.004, 1.5, [[72 * r, 0.03, 1.0], [110 * r, 0.02, 0.55]], 160, 1.0, 0.04);
 }
 // 点火カット: シフトアップの一瞬エンジン音が途切れて「バッ」
 function ignitionCut(sec) {
