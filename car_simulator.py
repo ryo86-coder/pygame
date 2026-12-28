@@ -7227,6 +7227,14 @@ ENGINE_BRAKE_VOLUME = 1.8   # エンジンブレーキ (アクセルを抜いた
 # BGM (起動時に合成する、疾走感のあるシンセのループ曲)
 # ============================================================
 BGM_FILE = "bgm_euro_v1.wav"   # 重低音のユーロビート (前の曲は bgm_v1.wav)
+GFX_SCALE = {"normal": 1, "high": 1.5, "ultra": 2}   # 景色を何倍で描いて縮めるか
+GFX_LEVEL = ["high"]
+GFX_LEVELS = {
+    "normal": {"name": "NORMAL  (fastest)"},
+    "high": {"name": "HIGH  (smooth edges)"},
+    "ultra": {"name": "ULTRA  (sharpest, fast PC)"},
+}
+
 FPS_LIMITS = {   # 1 秒あたりのコマ数の上限 (モニターが 120Hz 以上なら上げるとなめらか)
     "60": {"name": "60 FPS"},
     "120": {"name": "120 FPS"},
@@ -11626,25 +11634,26 @@ class HUD:
             ang, height, color = th["sun"]
             x = cx + ((ang - yaw + math.pi) % (2 * math.pi) - math.pi) * FOCAL
             if -200 < x < W + 200:
-                glow = self._soft_glow(color)
-                surf.blit(glow, glow.get_rect(center=(int(x), int(hz - height))), special_flags=pygame.BLEND_RGB_ADD)
-                aa_circle(surf, lerp_color(color, (255, 255, 255), 0.5), (x, hz - height), 30)
+                glow = self._soft_glow(color, getattr(self, "_K", 1))
+                surf.blit(glow, glow.get_rect(center=(int(x), int(hz - height * getattr(self, "_K", 1)))), special_flags=pygame.BLEND_RGB_ADD)
+                aa_circle(surf, lerp_color(color, (255, 255, 255), 0.5), (x, hz - height * getattr(self, "_K", 1)), 30 * getattr(self, "_K", 1))
         for ang, height, size in self.clouds:
             d = (ang - yaw + math.pi) % (2 * math.pi) - math.pi
             x = cx + d * FOCAL
             if -200 < x < W + 200:
-                img = self._cloud_img(th["cloud"], size)
-                surf.blit(img, img.get_rect(center=(int(x), int(hz - height + 4 * size))))
+                K_ = getattr(self, "_K", 1)
+                img = self._cloud_img(th["cloud"], size * K_)
+                surf.blit(img, img.get_rect(center=(int(x), int(hz - (height - 4 * size) * K_))))
         if th.get("stars"):  # 夜空の星 (向きに合わせて流れる)
             for ang, height, b in self.stars:
                 x = cx + ((ang - yaw + math.pi) % (2 * math.pi) - math.pi) * FOCAL
-                if 0 <= x < W and hz - height > 0:
-                    surf.fill((b, b, b), (int(x), int(hz - height), 2, 2))
+                if 0 <= x < W and hz - height * getattr(self, "_K", 1) > 0:
+                    surf.fill((b, b, b), (int(x), int(hz - height * getattr(self, "_K", 1)), 2, 2))
         for color, hscale, off in th["mountains"]:  # 奥の山から順に
             pts = []
             for x in range(-20, W + 41, 20):
                 a = yaw + (x - cx) / FOCAL
-                h = hscale * (44 + 22 * math.sin(3 * a + off) + 12 * math.sin(7 * a + 1.3 + off)
+                h = hscale * getattr(self, "_K", 1) * (44 + 22 * math.sin(3 * a + off) + 12 * math.sin(7 * a + 1.3 + off)
                               + 6 * math.sin(17 * a + 0.4 + off))
                 pts.append((x, hz - h))
             pygame.draw.polygon(surf, color, pts + [(W + 40, hz + 2), (-20, hz + 2)])
@@ -11657,7 +11666,7 @@ class HUD:
                 x0 = cx + (a - yaw) * FOCAL
                 if x0 > W:
                     break
-                h = 12 + 50 * ((math.sin(a * 913.7) * 43758.5) % 1.0) ** 2
+                h = (12 + 50 * ((math.sin(a * 913.7) * 43758.5) % 1.0) ** 2) * getattr(self, "_K", 1)
                 bw = int(bucket * FOCAL) + 1
                 pygame.draw.rect(surf, th.get("building", (118, 128, 148)), (int(x0), int(hz - h), bw, int(h) + 2))
                 if th.get("windows"):   # 夜: 窓の明かり
@@ -11667,14 +11676,40 @@ class HUD:
                                 surf.fill((255, 214, 140), (wx, wy, 2, 2))
                 a += bucket
         # 地平線のかすみ: 遠くの山のすそが空の色に溶ける
-        haze = self._haze_band(th["sky_horizon"], W)
+        haze = self._haze_band(th["sky_horizon"], W, getattr(self, "_K", 1))
         surf.blit(haze, (0, hz - haze.get_height()))
         if hz < VB:
             pygame.draw.rect(surf, th["far_ground"], (0, hz, W, VB - hz))
 
-    def _soft_glow(self, color):
+    def draw_world_q(self, target, race, hz, cx):
+        """画質 HIGH: 景色を 2 倍の大きさで描いてから縮める (ふちのギザギザが消える = アンチエイリアス)"""
+        K = GFX_SCALE.get(GFX_LEVEL[0], 1)
+        if K <= 1:
+            self._K = 1
+            self.draw_world(target, race, hz, cx)
+            return
+        global FOCAL, HORIZON_Y
+        W, H = target.get_size()
+        big = getattr(self, "_world_big", None)
+        if big is None or big.get_size() != (int(W * K), int(H * K)):
+            big = self._world_big = fast_surface((int(W * K), int(H * K)))
+        sky0 = self.sky
+        if getattr(self, "_sky_k", None) != (id(sky0), K):
+            self._sky_big = pygame.transform.smoothscale(sky0, (int(sky0.get_width() * K), int(sky0.get_height() * K)))
+            self._sky_k = (id(sky0), K)
+        f0, h0 = FOCAL, HORIZON_Y
+        FOCAL, HORIZON_Y = f0 * K, h0 * K
+        self.sky, self._K = self._sky_big, K
+        try:
+            self.draw_world(big, race, hz * K, cx * K)
+        finally:
+            FOCAL, HORIZON_Y = f0, h0
+            self.sky, self._K = sky0, 1
+        pygame.transform.smoothscale(big, (W, H), target)
+
+    def _soft_glow(self, color, K=1):
         cache = self.__dict__.setdefault("_glow_cache", {})
-        g = cache.get(color)
+        g = cache.get((color, K))
         if g is None:
             n = 64
             small = pygame.Surface((n, n))
@@ -11683,7 +11718,7 @@ class HUD:
                     d = math.hypot(xx - n / 2 + 0.5, yy - n / 2 + 0.5) / (n / 2)
                     k = max(0.0, 1.0 - d) ** 2.2 * 0.85
                     small.set_at((xx, yy), tuple(int(c * k) for c in color))
-            g = cache[color] = pygame.transform.smoothscale(small, (300, 300))
+            g = cache[(color, K)] = pygame.transform.smoothscale(small, (int(300 * K), int(300 * K)))
         return g
 
     def _cloud_img(self, color, size):
@@ -11706,12 +11741,12 @@ class HUD:
             cache[key] = img
         return img
 
-    def _haze_band(self, color, W):
+    def _haze_band(self, color, W, K=1):
         cache = self.__dict__.setdefault("_haze_cache", {})
-        key = (color, W)
+        key = (color, W, K)
         g = cache.get(key)
         if g is None:
-            h = 70
+            h = int(70 * K)
             g = pygame.Surface((W, h), pygame.SRCALPHA)
             for yy in range(h):
                 a = int(150 * (yy / (h - 1)) ** 1.6)
@@ -13128,18 +13163,14 @@ class HUD:
         sw, sh = small.get_size()
         for y in range(sh):
             for x in range(sw):
-                u, v = x / (sw - 1), y / (sh - 1)
-                d = math.hypot((u - 0.5) * 1.25, (v - 0.55) * 1.1)
-                a = clamp((d - 0.42) * 260, 0, 120)                       # 周辺減光
-                top = clamp((0.16 - v) * 900, 0, 70)                      # 上のサンシェード (濃い青)
-                streak = math.exp(-((u * 0.9 + v * 0.55 - 0.62) / 0.05) ** 2) * 16   # 斜めの映り込み
-                streak += math.exp(-((u * 0.9 + v * 0.55 - 0.78) / 0.025) ** 2) * 10
-                if streak > a + top:
-                    small.set_at((x, y), (235, 240, 255, int(streak)))
-                else:
-                    c = (6, 10, 26) if top > a else (0, 0, 0)
-                    small.set_at((x, y), (*c, int(min(160, a + top))))
+                px, py = x / (sw - 1) * W, y / (sh - 1) * H
+                side = max(0.0, (230 - px) / 230, (px - (W - 230)) / 230)       # 左右の端ほど暗い
+                topk = max(0.0, (120 - py) / 120)                                # 上の端
+                a = int(min(150, 110 * side ** 1.5 + 90 * topk ** 1.4))
+                c = (6, 10, 26) if topk > side else (0, 0, 0)
+                small.set_at((x, y), (*c, a))
         g = pygame.transform.smoothscale(small, (W, H))
+        g.fill((0, 0, 0, 0), (230, 120, W - 460, H - 120))   # 真ん中は貼らないので、透明にそろえる (境目が出ないように)
         try:
             g = g.convert_alpha()   # 画面と同じ形式にすると貼るのが速い
         except pygame.error:
@@ -13903,7 +13934,7 @@ class HUD:
         self.cam_y = race.track.height_at(race.s) + self.eye + race.susp.z
         self._world_target = self.world
         self.queue_cars(race)
-        self.draw_world(self.world, race, hz + m, cx + m)
+        self.draw_world_q(self.world, race, hz + m, cx + m)
         roll_deg = -math.degrees(susp.roll) * HEAD_ROLL * cam
         if cam >= 0.9 and abs(roll_deg) > 0.25:  # 画面を傾けるのは揺れが FULL のときだけ (回転は重い)
             img = pygame.transform.rotate(self.world, roll_deg)
@@ -14989,7 +15020,7 @@ def car_stats(engine_key, drive_key="FR", tune=None):
 class Garage:
     ROWS = [("COURSE", "course"), ("CAR", "engine"), ("TUNING", "tune"), ("DRIVE", "drive"),
             ("GEARBOX", "trans"), ("COCKPIT", "cockpit"), ("ASSIST", "assist"), ("SHIFT DOWN", "blip"),
-            ("WEATHER", "weather"), ("DRIFT ASSIST", "drift"), ("BGM", "bgm"), ("FPS LIMIT", "fps")]
+            ("WEATHER", "weather"), ("DRIFT ASSIST", "drift"), ("BGM", "bgm"), ("FPS LIMIT", "fps"), ("GRAPHICS", "gfx")]
     RECT = pygame.Rect(110, 34, 1060, 636)
     # 棒グラフの基準 (この値で棒がいっぱい)
     BAR_REF = {"ps": 750, "nm": 600, "mass": 1600, "pwr": 1.0, "t100": 2.5, "top": 330, "spin": 2.5}
@@ -15010,7 +15041,7 @@ class Garage:
             return {k: v for k, v in ENGINES.items() if not k.startswith("_") and k not in HIDDEN_CARS}
         return {"engine": ENGINES, "drive": DRIVETRAINS, "cockpit": COCKPITS, "assist": ASSISTS,
                 "blip": BLIPS, "trans": TRANSMISSIONS, "rivals": RIVAL_COUNTS, "rival_car": rival_car_table(),
-                "rival_skill": RIVAL_SKILLS, "weather": WEATHERS, "drift": DRIFT_ASSISTS, "bgm": BGM_LEVELS, "fps": FPS_LIMITS}[field]
+                "rival_skill": RIVAL_SKILLS, "weather": WEATHERS, "drift": DRIFT_ASSISTS, "bgm": BGM_LEVELS, "fps": FPS_LIMITS, "gfx": GFX_LEVELS}[field]
 
     def handle_key(self, key, settings):
         """戻り値: "start" / 変更した項目名 ("course" など) / None"""
@@ -15190,13 +15221,29 @@ class Garage:
 class SimpleTuning:
     """作り直したチューニング画面。値を変えて保存するだけ (重い処理は何もしない)。
     車への反映は、この画面を出たときに 1 回だけ行う (音は作り直さない)"""
+    # (キー, 表示名, 選べる値, 値の表示, ターボ車だけ)
     ITEMS = [
-        ("boost", "BOOST", [0.8, 0.9, 1.0, 1.1, 1.2, 1.3], lambda v: f"x{v:.1f}", True),
+        ("boost", "BOOST", [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4], lambda v: f"x{v:.1f}", True),
+        ("anti_lag", "ANTI-LAG", [0, 1], lambda v: "ON" if v else "OFF", True),
+        ("bore", "BORE UP", [0, 1, 2], lambda v: ["STOCK", "+8%", "+16%"][int(v)], False),
+        ("rev_limit", "REV LIMIT", [0, 250, 500, 750, 1000], lambda v: f"+{int(v)} rpm" if v else "STOCK", False),
+        ("throttle_map", "THROTTLE MAP", [0, 1, 2], lambda v: THROTTLE_MAPS[int(v)][0], False),
+        ("final", "FINAL GEAR", [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15], lambda v: f"x{v:.2f}", False),
+        ("cross", "CLOSE-RATIO GEARS", [0, 1, 2], lambda v: ["STOCK", "CLOSE", "SUPER CLOSE"][int(v)], False),
+        ("weight", "WEIGHT REDUCTION", [0, -40, -80, -130, -180], lambda v: f"{int(v)} kg" if v else "STOCK", False),
         ("tire", "TIRES", None, lambda v: TIRE_TYPES[int(v)][0], False),
         ("springs", "SPRINGS", [0.8, 0.9, 1.0, 1.15, 1.3, 1.5], lambda v: f"x{v:.2f}", False),
         ("arb_f", "FRONT ANTI-ROLL BAR", [0.6, 0.8, 1.0, 1.2, 1.4, 1.6], lambda v: f"x{v:.1f}", False),
         ("arb_r", "REAR ANTI-ROLL BAR", [0.6, 0.8, 1.0, 1.2, 1.4, 1.6], lambda v: f"x{v:.1f}", False),
+        ("camber_f", "FRONT CAMBER", [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -3.5], lambda v: f"{v:.1f} deg", False),
+        ("camber_r", "REAR CAMBER", [-0.5, -1.0, -1.5, -2.0, -2.5, -3.0, -3.5], lambda v: f"{v:.1f} deg", False),
+        ("lsd_type", "LSD", [0, 1, 2, 3, 4], lambda v: LSD_TYPES[int(v)][0], False),
+        ("lsd_lock", "LSD LOCK", [0.0, 0.25, 0.5, 0.75, 1.0], lambda v: f"{int(v * 100)}%", False),
+        ("brake_power", "BRAKES", [0.8, 0.9, 1.0, 1.1, 1.2, 1.35], lambda v: f"x{v:.2f}", False),
+        ("wing", "REAR WING", [0.0, 0.5, 1.0, 1.5], lambda v: ["STOCK", "LOW", "MID", "HIGH"][int(v * 2)], False),
+        ("paint", "PAINT", list(range(len(PAINTS))), lambda v: PAINTS[int(v)][0], False),
     ]
+    VISIBLE = 8
 
     def __init__(self):
         self.row = 0
@@ -15245,6 +15292,20 @@ class SimpleTuning:
         "springs": "Spring stiffness. Stiffer = sharper turn-in, less body roll, bumpier.",
         "arb_f": "Front anti-roll bar. Stiffer front = more understeer (safer).",
         "arb_r": "Rear anti-roll bar. Stiffer rear = more oversteer (rotates, can spin).",
+        "anti_lag": "Keeps the turbo spinning off-throttle: no lag out of corners, pops and bangs.",
+        "bore": "Bigger engine displacement: more torque everywhere.",
+        "rev_limit": "Raise the rev limiter: hold a gear longer before shifting.",
+        "throttle_map": "How fast power comes in as you press the pedal. GENTLE helps in the wet.",
+        "final": "Higher = quicker acceleration but lower top speed. Lower = the opposite.",
+        "cross": "Gears closer together: rpm drops less on each upshift. Top speed stays the same.",
+        "weight": "Lighter car: accelerates, brakes and turns better.",
+        "camber_f": "Front wheel tilt. More = more cornering grip, less braking grip.",
+        "camber_r": "Rear wheel tilt. Less rear camber = easier to slide the tail.",
+        "lsd_type": "Limited-slip diff. 1-WAY: on power only. 2-WAY: also off power (drift).",
+        "lsd_lock": "How hard the LSD locks. More = more traction and easier drifts, more understeer.",
+        "brake_power": "Brake strength. Stronger brakes lock the wheels more easily.",
+        "wing": "More downforce = more grip at speed, but more drag (lower top speed).",
+        "paint": "Body color.",
         "reset": "Put every setting back to stock.",
         "back": "Back to the garage. Changes are applied when you leave this screen.",
     }
@@ -15288,15 +15349,22 @@ class SimpleTuning:
         rows = self.rows(base)
         self.row = max(0, min(self.row, len(rows) - 1))
         d0 = default_tune()
+        top_ = max(0, min(self.row - self.VISIBLE // 2, len(rows) - self.VISIBLE))
+        if top_ > 0:
+            blit_text(screen, "MORE ABOVE", self.small, (150, 160, 180), center=(440, 116))
+        if top_ + self.VISIBLE < len(rows):
+            blit_text(screen, "MORE BELOW", self.small, (150, 160, 180), center=(440, 134 + self.VISIBLE * 52 - 4))
         for n, it in enumerate(rows):
-            y = 134 + n * 58
+            if not (top_ <= n < top_ + self.VISIBLE):
+                continue
+            y = 134 + (n - top_) * 52
             sel = n == self.row
-            box = pygame.Rect(60, y - 10, 760, 48)
+            box = pygame.Rect(60, y - 8, 760, 44)
             panel = pygame.Surface(box.size, pygame.SRCALPHA)
             pygame.draw.rect(panel, (60, 120, 200, 70) if sel else (255, 255, 255, 14), panel.get_rect(), border_radius=8)
             screen.blit(panel, box)
             if sel:
-                pygame.draw.rect(screen, (235, 40, 50), (60, y - 10, 5, 48), border_radius=2)
+                pygame.draw.rect(screen, (235, 40, 50), (60, y - 8, 5, 44), border_radius=2)
                 pygame.draw.rect(screen, (90, 170, 255), box, 1, border_radius=8)
             blit_text(screen, it[1], self.font, (255, 255, 255) if sel else (165, 172, 188), midleft=(82, y + 14))
             if it[3] is None:
@@ -15311,7 +15379,7 @@ class SimpleTuning:
                 idx, stock = 0, 0
             # 段階のバー (水色 = 今の値、白い印 = 純正)
             n_ = len(opts)
-            bx, bw = 420, 200
+            bx, bw = 448, 182
             sw = (bw - (n_ - 1) * 4) / n_
             for j in range(n_):
                 rx = bx + j * (sw + 4)
@@ -15354,7 +15422,7 @@ class SimpleTuning:
                       topleft=(px + 18, py + 296))
         # 説明
         k = rows[self.row][0]
-        blit_text(screen, self.HELP.get(k, ""), self.small, (210, 215, 225), topleft=(74, 560))
+        blit_text(screen, self.HELP.get(k, ""), self.small, (210, 215, 225), topleft=(74, 600))
         blit_text(screen, "UP/DOWN: choose    LEFT/RIGHT: change    ENTER: select    TAB: next tab",
                   self.small, (120, 126, 140), topleft=(74, 664))
 
@@ -16727,7 +16795,7 @@ async def main():
     settings = {"course": "circuit", "engine": "s15", "drive": "FR", "cockpit": "sport",
                 "assist": "full", "blip": "assist", "trans": "mt", "rivals": "off",
                 "rival_car": "auto", "rival_skill": "6", "weather": "course", "rival_cars": ["auto"] * 8,
-                "drift": "normal", "bgm": "on", "fps": "120"}
+                "drift": "normal", "bgm": "on", "fps": "120", "gfx": "high"}
     tables = (("course", visible_courses()), ("engine", ENGINES), ("drive", DRIVETRAINS),
               ("cockpit", COCKPITS), ("assist", ASSISTS), ("blip", BLIPS), ("trans", TRANSMISSIONS),
               ("rivals", RIVAL_COUNTS))
@@ -16858,6 +16926,7 @@ async def main():
                 save_stats()
             was_garage = in_garage
             # tick_busy_loop: Windows でもフレームの間隔がぴったり揃う (tick だと 15ms 単位でぶれて、カクつく)
+            GFX_LEVEL[0] = settings.get("gfx", "high") if settings.get("gfx") in GFX_SCALE else "high"
             dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(int(FPS_LIMITS.get(settings.get("fps"), {"name": ""}) and settings.get("fps") or FPS))) / 1000.0   # スマホは 30 コマ/秒
             frame_start = time.perf_counter()
             dt = min(dt, 0.05)  # ウィンドウ移動などで dt が跳ねるのを防ぐ
