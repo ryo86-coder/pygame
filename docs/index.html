@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-26c";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-28a";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -300,8 +300,16 @@ function shift(d, byHand) {
     else car.lurch = clamp((tgt - car.rpm) / CAR.redline, 0, 0.8);   // 合わせないと回転差がそのまま駆動輪のブレーキになる (ガクッ、後輪がロックしかける)
   }
   car.gear = ng; car.shiftT = SHIFT_T[TRANS];
-  playFx(TRANS === "MT" ? "mt_gate" : TRANS === "SEQ" ? (d > 0 ? "mt_gate" : "pop") : TRANS === "DCT" ? (d > 0 ? "dct_brap" : "pop") : "at_shift", TRANS === "MT" ? 0.8 : TRANS === "SEQ" ? 0.6 : 0.5, TRANS === "SEQ" ? 1.5 : 1);
-  if (TRANS === "SEQ" && d > 0 && car.rpm > CAR.redline * 0.7) playFx("pop", 0.35);
+  if (TRANS === "SEQ") {
+    // レース用シーケンシャル: 上げはアクセル全開のまま点火カット → 「バッ!」と途切れて次のギアへ。下げは自動ブリッピングで「ブォン」+ 破裂音
+    shiftClack(0.55, 2600);
+    if (d > 0) { ignitionCut(0.07); if (input.thr > 0.5) playFx(Math.random() < 0.5 ? "backfire" : "pop", 0.5, 0.9 + Math.random() * 0.3); }
+    else { car.blipT = 0.16; car.blipTo = Math.max(car.blipTo || 0, car.rpm); setTimeout(() => playFx("pop", 0.4, 1.1), 90); car.crackleT = 0.6; }
+  } else if (TRANS === "DCT") {
+    if (d > 0) { ignitionCut(0.035); playFx("dct_brap", 0.5); } else { playFx("pop", 0.35); car.crackleT = 0.3; }
+    shiftClack(0.18, 3200);
+  } else if (TRANS === "MT") { playFx("mt_gate", 0.8); shiftClack(0.25, 1500); }
+  else playFx("at_shift", 0.5);
   if (d > 0 && car.boost > 0.5 && TRANS !== "DCT" && TRANS !== "SEQ") car.bov = true;
 }
 
@@ -337,6 +345,12 @@ async function initAudio() {
     return { gn, fl };
   };
   audio.squeal = mk("bandpass", 1050, 9);
+  audio.nb = nb;
+  // ミッションの歯車の音 (平歯車のレース用ミッションは「ヒュイーン」と高く鳴る)。歯がかみ合う回数 = 回転 x 歯数
+  { const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), bp = ctx.createBiquadFilter(), gn = ctx.createGain();
+    o1.type = "sawtooth"; o2.type = "triangle"; bp.type = "bandpass"; bp.Q.value = 4; gn.gain.value = 0;
+    o1.connect(bp); o2.connect(bp); bp.connect(gn); gn.connect(audio.master); o1.start(); o2.start();
+    audio.whine = { o1, o2, bp, gn }; }
   // PC 版の効果音 (ターボ・シフト・アフターファイア・スキール)
   audio.fx = {};
   const fxNames = ["blowoff", "flutter", "wastegate", "pop", "backfire", "mt_gate", "dct_brap", "at_shift", "induction",
@@ -393,6 +407,22 @@ async function loadCarSound(car) {
   await Promise.all([worker(), worker(), worker()]);
   if (gen === sndGen) audio.ready = true;
 }
+// シフトの音を作る: ドッグクラッチが噛む「ガチッ」(金属の短い音) + 車体に伝わる低い「ドン」
+function shiftClack(vol, bright) {
+  const ctx = audio.ctx; if (!ctx || muted || !audio.nb) return; const t = ctx.currentTime;
+  const s = ctx.createBufferSource(); s.buffer = audio.nb; s.playbackRate.value = 1 + Math.random() * 0.2;
+  const hp = ctx.createBiquadFilter(); hp.type = "bandpass"; hp.frequency.value = bright; hp.Q.value = 1.6;
+  const gn = ctx.createGain(); gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+  s.connect(hp); hp.connect(gn); gn.connect(audio.master); s.start(t, Math.random(), 0.06);
+  const o = ctx.createOscillator(), og = ctx.createGain(); o.type = "sine"; o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.09);
+  og.gain.setValueAtTime(vol * 0.9, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.11); o.connect(og); og.connect(audio.master); o.start(t); o.stop(t + 0.12);
+}
+// 点火カット: シフトアップの一瞬エンジン音が途切れて「バッ」
+function ignitionCut(sec) {
+  const ctx = audio.ctx; if (!ctx || !audio.eng) return; const t = ctx.currentTime;
+  audio.eng.gain.cancelScheduledValues(t); audio.eng.gain.setValueAtTime(0.85, t); audio.eng.gain.linearRampToValueAtTime(0.12, t + 0.012);
+  audio.eng.gain.setValueAtTime(0.12, t + sec); audio.eng.gain.linearRampToValueAtTime(0.85, t + sec + 0.03);
+}
 function playFx(name, vol, rate) {
   const b = audio.fx && audio.fx[name]; if (!b || !audio.ctx || muted) return;
   const s = audio.ctx.createBufferSource(); s.buffer = b; s.playbackRate.value = rate || 1;
@@ -429,6 +459,19 @@ function updateAudio(dt) {
     audio.whistle.forEach((w, i) => { if (!w) return; const gv = i === j0 ? (1 - jf) : i === j0 + 1 ? jf : 0; w.gn.gain.setTargetAtTime(gv * vol, t, 0.04); });
     if (audio.ind) audio.ind.gn.gain.setTargetAtTime(0.18 * spin * input.thr, t, 0.05);
   } else { audio.whistle.forEach(w => w && w.gn.gain.setTargetAtTime(0, t, 0.05)); if (audio.ind) audio.ind.gn.gain.setTargetAtTime(0, t, 0.05); }
+  // 歯車の音: ギアが入っている間ずっと鳴る。シーケンシャル・DCT は大きく、加速中と減速中で音色が変わる
+  if (audio.whine) {
+    const wv = { SEQ: 0.06, DCT: 0.022, MT: 0.012, AT: 0.004, CVT: 0.008 }[TRANS] || 0.01, spd = Math.abs(car.v);
+    const fq = clamp(car.rpm / 60 * 23, 120, 9000) * (TRANS === "CVT" ? 0.7 : 1);
+    const coast = input.thr < 0.1 ? 1.25 : 1;
+    audio.whine.o1.frequency.setTargetAtTime(fq, t, 0.02); audio.whine.o2.frequency.setTargetAtTime(fq * 2.01, t, 0.02);
+    audio.whine.bp.frequency.setTargetAtTime(fq * 1.4 * coast, t, 0.03);
+    audio.whine.gn.gain.setTargetAtTime(muted || car.shiftT > 0 ? 0 : wv * clamp(spd / 25, 0, 1) * (0.5 + 0.5 * load) * coast, t, 0.04);
+  }
+  // 減速中のパチパチ (シフトダウン直後と、高回転でアクセルを抜いたとき)
+  if (car.crackleT > 0) { car.crackleT -= dt; if (Math.random() < dt * 14) playFx("pop", 0.22 + Math.random() * 0.2, 0.8 + Math.random() * 0.6); }
+  if ((TRANS === "SEQ" || TRANS === "DCT") && input.thr < 0.05 && (car.prevThrA || 0) >= 0.3 && car.rpm > CAR.redline * 0.55) car.crackleT = 0.7;
+  car.prevThrA = input.thr;
   if (car.bov) {
     car.bov = false;
     const kind = (CAR.turbo && CAR.turbo.bov) === "flutter" ? "flutter" : "blowoff";
