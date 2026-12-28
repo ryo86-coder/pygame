@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-28g";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-28j";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -98,13 +98,19 @@ const TUNE_ITEMS = [
   { k: "width", name: "タイヤ幅", opts: ["純正", "+20mm", "+40mm"] },
   { k: "cross", name: "クロスミッション", opts: ["純正", "クロス", "スーパークロス"] },
   { k: "drv", name: "駆動方式", opts: ["純正", "FR", "4WD", "FF", "MR"] },
+  { k: "awd", name: "4WD システム", opts: ["純正 (車ごとの制御)", "ヒューズ抜き (FR になる)", "センターデフ直結 50:50"] },
   { k: "tcs", name: "トラクションコントロール", opts: ["強", "弱", "OFF"] },
   { k: "esc", name: "横滑り防止 (ESC)", opts: ["強", "弱", "OFF"] },
   { k: "cs", name: "カウンターアシスト", opts: ["OFF", "弱", "強"] },
   { k: "col", name: "ボディ色", opts: ["純正", "白", "黒", "赤", "青", "黄", "緑", "銀", "オレンジ", "紫"] },
 ];
+// 4WD の制御: 車ごと
+const AWD_SYS = { r32: "attesa", r32_gra: "attesa", r34: "attesa", r34_tuned: "attesa", r35: "attesa",
+  evo4: "ayc", evo5: "ayc", evo6: "ayc", evo7: "ayc_acd", evo8: "ayc_super", evo9: "ayc_super", evo10: "ayc_super",
+  gr_yaris: "grfour", gr_yaris_r2: "lock" };
+const AWD_NAME = { attesa: "アテーサ E-TS", ayc: "AYC", ayc_acd: "AYC + ACD", ayc_super: "スーパー AYC + ACD", grfour: "GR-FOUR", lock: "直結 4WD", fuse: "ヒューズ抜き (FR)" };
 const PAINT = [null, "#f2f2f2", "#141414", "#c8102e", "#1f4fb0", "#f5c800", "#1d7a3c", "#b8bec6", "#ff6a00", "#5b2a86"];
-function tuneOf(key) { try { return Object.assign({ ind: 0, boost: 0, ex: 0, wt: 0, susp: 0, fin: 2, col: 0, disp: 0, cam: 0, lsd: 0, brk: 0, aero: 0, width: 0, cross: 0, drv: 0, tcs: 0, esc: 0, cs: 1 }, JSON.parse(localStorage.getItem("tune_" + key) || "{}")); } catch (e) { return { ind: 0, boost: 0, ex: 0, wt: 0, susp: 0, fin: 2, col: 0, disp: 0, cam: 0, lsd: 0, brk: 0, aero: 0, width: 0, cross: 0, drv: 0, tcs: 0, esc: 0, cs: 1 }; } }
+function tuneOf(key) { try { return Object.assign({ ind: 0, boost: 0, ex: 0, wt: 0, susp: 0, fin: 2, col: 0, disp: 0, cam: 0, lsd: 0, brk: 0, aero: 0, width: 0, cross: 0, drv: 0, awd: 0, tcs: 0, esc: 0, cs: 1 }, JSON.parse(localStorage.getItem("tune_" + key) || "{}")); } catch (e) { return { ind: 0, boost: 0, ex: 0, wt: 0, susp: 0, fin: 2, col: 0, disp: 0, cam: 0, lsd: 0, brk: 0, aero: 0, width: 0, cross: 0, drv: 0, awd: 0, tcs: 0, esc: 0, cs: 1 }; } }
 function saveTune(key, t) { try { localStorage.setItem("tune_" + key, JSON.stringify(t)); } catch (e) {} }
 // チューニングを反映した車のデータを作る (元のデータは変えない)
 function applyTune(base) {
@@ -133,7 +139,7 @@ function applyTune(base) {
   c.redline = base.redline + camR; c.tach = Math.max(base.tach, c.redline + 1000);
   c.lsd = t.lsd; c.brk = [1, 1.1, 1.22][t.brk]; c.aero = t.aero; c.grip *= [1, 1.03, 1.06][t.width];
   if (t.cross) { const top = base.gears[base.gears.length - 1], e = 1 - 0.14 * t.cross; c.gears = base.gears.map(x => top * Math.pow(x / top, e)); }
-  c.tcs = t.tcs; c.esc = t.esc; c.cs = t.cs;
+  c.tcs = t.tcs; c.esc = t.esc; c.cs = t.cs; c.awd = t.awd;
   if (t.drv) c.drive = ["", "FR", "4WD", "FF", "MR"][t.drv];
   c.L = base.L || 2.5; c.r = base.r || 0.32;
   return c;
@@ -445,6 +451,8 @@ function mtShiftSound(d) {
   // ガコッ: 少し遅れて、低く中が空洞っぽい「ゴトッ」(ミッションケースに響く)
   const t2 = t + (d > 0 ? 0.13 : 0.16);
   knock(t2, 0.6, [[190 * r, 0.018, 1.0], [430 * r, 0.012, 0.6], [760 * r, 0.007, 0.3]], 650 * r, 1.4, 0.05);
+  // 重低音の「コクッ」: ギアが噛んだ瞬間、車体ごと揺れる低いドン (60〜80Hz、短く太く)
+  knock(t2 + 0.004, 0.95, [[72 * r, 0.03, 1.0], [110 * r, 0.02, 0.55]], 160, 1.0, 0.04);
 }
 // 点火カット: シフトアップの一瞬エンジン音が途切れて「バッ」
 function ignitionCut(sec) {
@@ -636,7 +644,18 @@ function physics(dt) {
   const Feb = thr < 0.05 && av > 1 ? (car.rpm / CAR.redline) * 0.72 * m * ratio / 12 : 0;   // エンジンブレーキ (駆動輪)
   // 前後の駆動配分: FR/MR は後ろ、FF は前、4WD は車ごと (R32 はアテーサ: 後ろが滑ると前へ)
   let rearShare = CAR.drive === "FF" ? 0 : CAR.drive === "4WD" ? (CAR.key === "gc8" ? 0.5 : 0.65) : 1;
-  if (CAR.key === "r32") rearShare = lerp(1.0, 0.5, clamp((car.rslip || 0) * 2, 0, 1));
+  const sys = CAR.drive === "4WD" ? (CAR.awd === 1 ? "fuse" : CAR.awd === 2 ? "lock" : AWD_SYS[CAR.key] || "") : "";
+  car.awdSys = sys;
+  if (sys === "fuse") rearShare = 1;            // ヒューズを抜くと前に駆動が行かない = FR (アテーサ車でよくやる)
+  else if (sys === "lock") rearShare = 0.5;
+  else if (sys === "attesa") {
+    // アテーサ E-TS: ふだんはほぼ FR (前 0)。後輪が前輪より速く回り始める (空転) と、油圧の多板クラッチで前へ最大 50% 送る。
+    //   クラッチが締まるまで少し遅れる → 立ち上がりで一瞬お尻が出てから、前に引っぱられて真っすぐになる
+    const want = clamp(((car.kR || 0) - (car.kF || 0) - 0.02) * 6 + (car.rslip || 0) * 1.5, 0, 1);
+    car.attesa = lerp(car.attesa || 0, want, want > (car.attesa || 0) ? 0.06 : 0.03);
+    rearShare = lerp(1.0, 0.5, car.attesa);
+  } else if (sys === "grfour") rearShare = 0.4;   // GR-FOUR: ふだん 前 60 : 後 40
+  else if (sys.startsWith("ayc")) rearShare = sys === "ayc" ? 0.5 : (thr > 0.3 ? 0.55 : 0.5);   // ACD: 加速で少し後ろ寄り
   // 荷重: 加速で後ろ、ブレーキで前に移る (少し遅れて伝わる = サスペンションが沈む時間)
   // サスペンション: バネとダンパー。加減速・曲がりで車体が沈み込み、少し行き過ぎてから落ち着く。
   //   車体の傾き (axs / ays) が荷重移動になる = 「荷重が乗るのを待つ」操作が効く。車高調・レースで硬く (速く) なる
@@ -750,6 +769,14 @@ function physics(dt) {
       const slideR = clamp((Math.abs(Math.atan2(vy, Math.abs(vx))) - 0.05) * 6, 0, 1);
       rdot += -car.lsdLock * r * 1.2 * (1 - slideR) * rearShare + car.lsdLock * Math.sign(r) * car.spinR * slideR * 1.8 * rearShare;
     }
+    // AYC (ランエボ): 後ろの左右に駆動を振り分けて (外輪を速く回す) 曲がる力を足す。踏んで曲がるほど効く = アンダーが出ない。
+    //   お尻が出始めると逆に内輪へ振ってスピンを止める。スーパー AYC (VIII〜) は振り分けが 2 倍
+    if (car.awdSys && car.awdSys.startsWith("ayc") && av > 6) {
+      const k = car.awdSys === "ayc_super" ? 1.0 : 0.55, slide = clamp((Math.abs(Math.atan2(vy, Math.abs(vx))) - 0.06) * 6, 0, 1);
+      const lat = clamp(Math.abs(ay) / 7, 0, 1);
+      rdot += k * thr * lat * (1 - slide) * Math.sign(r) * 1.6 - k * slide * Math.sign(r) * Math.abs(r) * 2.0;
+      car.aycOn = thr * lat * (1 - slide) > 0.2;
+    } else car.aycOn = false;
     if (input.hb) car.hbT = 0.8; else if (car.hbT > 0) car.hbT -= dt;
     if (escL < 2 && !(car.hbT > 0) && Math.abs(beta) > eT) rdot += Math.sign(beta) * (Math.abs(beta) - eT) * [16, 9, 0][escL] * Math.min(1, av / 15);
     // ヨーの出すぎも抑える (アクセルオフで急に巻かない)
@@ -1078,6 +1105,15 @@ const LOOK = {
   r35:    { col: "#5d6670", shape: "coupe", wing: "small", tail: "round", pipes: 4, w: 1.90, h: 1.37 },
   gt3rs:  { col: "#ff8a00", shape: "mid",   wing: "big",   tail: "full",  pipes: 2, w: 1.88, h: 1.29 },
   evo3:   { col: "#ececec", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.69, h: 1.42 },
+  evo4:   { col: "#ececec", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.69, h: 1.42 },
+  evo5:   { col: "#c8141e", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.77, h: 1.41 },
+  evo6:   { col: "#ececec", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.77, h: 1.41 },
+  evo7:   { col: "#1e3c96", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.77, h: 1.45 },
+  evo8:   { col: "#f0be14", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.77, h: 1.45 },
+  evo9:   { col: "#bec3ca", shape: "sedan", wing: "big",   tail: "bar",   pipes: 1, w: 1.77, h: 1.45 },
+  evo10:  { col: "#c8141e", shape: "sedan", wing: "big",   tail: "bar",   pipes: 2, w: 1.81, h: 1.48 },
+  gr_yaris: { col: "#f0f0f2", shape: "hatch", wing: "small", tail: "bar", pipes: 2, w: 1.81, h: 1.46 },
+  gr_yaris_r2: { col: "#1e1e22", shape: "hatch", wing: "big", tail: "bar", pipes: 1, w: 1.88, h: 1.46 },
   gdb:    { col: "#2a4fa8", shape: "sedan", wing: "big",   tail: "round", pipes: 4, w: 1.74, h: 1.43 },
   dc2:    { col: "#f4f1e6", shape: "coupe", wing: "small", tail: "bar",   pipes: 1, w: 1.70, h: 1.32 },
   f458:   { col: "#d40000", shape: "super", wing: "duck",  tail: "round", pipes: 3, w: 1.94, h: 1.20 },
@@ -1374,7 +1410,8 @@ function carStats(c) {
   const char = { FF: spin > 0.5 ? "立ち上がりで前輪が空転しがち、アンダー寄り" : "安定、アンダー寄りで扱いやすい",
     FR: spin > 0.5 ? "踏みすぎるとお尻が出る、ドリフト向き" : "素直に曲がる、アクセルで向きを変えられる",
     MR: "鼻先が軽くよく曲がる、限界の先は鋭い", "4WD": spin > 0.6 ? "パワーを路面に伝える、加速が強い" : "安定して踏める、雨にも強い" }[c.drive] || "";
-  return (c._st = { ps, nm, pt, spin, spinTx, grip, gripTx, lag, turboTx, char });
+  const sysN = c.drive === "4WD" && AWD_SYS[c.key] ? AWD_NAME[AWD_SYS[c.key]] : "";
+  return (c._st = { ps, nm, pt, spin, spinTx, grip, gripTx, lag, turboTx, char: sysN ? sysN + " ・ " + char : char });
 }
 const maxPS = c => Math.round(Math.max(...c.torque.map(([r, t]) => t * r)) / 9549 * 1.36);
 function setCourse(c) {
