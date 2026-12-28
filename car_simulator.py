@@ -7214,6 +7214,13 @@ ENGINE_BRAKE_VOLUME = 1.8   # エンジンブレーキ (アクセルを抜いた
 # BGM (起動時に合成する、疾走感のあるシンセのループ曲)
 # ============================================================
 BGM_FILE = "bgm_euro_v1.wav"   # 重低音のユーロビート (前の曲は bgm_v1.wav)
+FPS_LIMITS = {   # 1 秒あたりのコマ数の上限 (モニターが 120Hz 以上なら上げるとなめらか)
+    "60": {"name": "60 FPS"},
+    "120": {"name": "120 FPS"},
+    "144": {"name": "144 FPS"},
+    "240": {"name": "240 FPS  (fast PC)"},
+}
+
 BGM_LEVELS = {
     "on": {"name": "ON", "vol": 0.42},
     "quiet": {"name": "QUIET  (engine first)", "vol": 0.2},
@@ -13154,7 +13161,7 @@ class HUD:
 
     def _rim_part(self, surf, color, a0, a1, off_out, off_in, rot, shape):
         cx, cy = WHEEL_CENTER
-        n = max(2, int(abs(a1 - a0) / 3))
+        n = max(2, int(abs(a1 - a0) / 5))   # 5 度ごと (FPS のため少し粗く)
         outer, inner = [], []
         for j in range(n + 1):
             phi = a0 + (a1 - a0) * j / n
@@ -13164,6 +13171,25 @@ class HUD:
         aa_polygon(surf, color, outer + inner[::-1])
 
     def draw_steering_wheel(self, surf, steer):
+        """ハンドルは描くのが重いので、角度がほぼ同じなら前に描いた絵を使い回す (FPS 対策)"""
+        global WHEEL_CENTER
+        x0, y0 = WHEEL_CENTER[0] - WHEEL_R_OUT - 10, max(0, WHEEL_CENTER[1] - WHEEL_R_OUT - 10)
+        key = (id(self.style), round(steer * 135.0 / 0.4))
+        c = getattr(self, "_wheel_cache", None)
+        if c is None or c[0] != key:
+            img = c[1] if c is not None else pygame.Surface((2 * WHEEL_R_OUT + 20, SCREEN_H - y0), pygame.SRCALPHA)
+            img.fill((0, 0, 0, 0))
+            img.set_clip(None)
+            saved = WHEEL_CENTER
+            WHEEL_CENTER = (saved[0] - x0, saved[1] - y0)
+            try:
+                self._draw_steering_wheel(img, steer)
+            finally:
+                WHEEL_CENTER = saved
+            c = self._wheel_cache = (key, img)
+        surf.blit(c[1], (x0, y0))
+
+    def _draw_steering_wheel(self, surf, steer):
         """ハンドル。ハンドル操作に合わせて回る (最大 ±135 度)。形や色はコックピットごと"""
         w = self.style["wheel"]
         rot = -steer * 135.0
@@ -14781,7 +14807,7 @@ def car_stats(engine_key, drive_key="FR", tune=None):
 class Garage:
     ROWS = [("COURSE", "course"), ("CAR", "engine"), ("TUNING", "tune"), ("DRIVE", "drive"),
             ("GEARBOX", "trans"), ("COCKPIT", "cockpit"), ("ASSIST", "assist"), ("SHIFT DOWN", "blip"),
-            ("WEATHER", "weather"), ("DRIFT ASSIST", "drift"), ("BGM", "bgm")]
+            ("WEATHER", "weather"), ("DRIFT ASSIST", "drift"), ("BGM", "bgm"), ("FPS LIMIT", "fps")]
     RECT = pygame.Rect(110, 34, 1060, 636)
     # 棒グラフの基準 (この値で棒がいっぱい)
     BAR_REF = {"ps": 750, "nm": 600, "mass": 1600, "pwr": 1.0, "t100": 2.5, "top": 330, "spin": 2.5}
@@ -14802,7 +14828,7 @@ class Garage:
             return {k: v for k, v in ENGINES.items() if not k.startswith("_") and k not in HIDDEN_CARS}
         return {"engine": ENGINES, "drive": DRIVETRAINS, "cockpit": COCKPITS, "assist": ASSISTS,
                 "blip": BLIPS, "trans": TRANSMISSIONS, "rivals": RIVAL_COUNTS, "rival_car": rival_car_table(),
-                "rival_skill": RIVAL_SKILLS, "weather": WEATHERS, "drift": DRIFT_ASSISTS, "bgm": BGM_LEVELS}[field]
+                "rival_skill": RIVAL_SKILLS, "weather": WEATHERS, "drift": DRIFT_ASSISTS, "bgm": BGM_LEVELS, "fps": FPS_LIMITS}[field]
 
     def handle_key(self, key, settings):
         """戻り値: "start" / 変更した項目名 ("course" など) / None"""
@@ -16347,7 +16373,7 @@ async def main():
     settings = {"course": "circuit", "engine": "s15", "drive": "FR", "cockpit": "sport",
                 "assist": "full", "blip": "assist", "trans": "mt", "rivals": "off",
                 "rival_car": "auto", "rival_skill": "6", "weather": "course", "rival_cars": ["auto"] * 8,
-                "drift": "normal", "bgm": "on"}
+                "drift": "normal", "bgm": "on", "fps": "120"}
     tables = (("course", visible_courses()), ("engine", ENGINES), ("drive", DRIVETRAINS),
               ("cockpit", COCKPITS), ("assist", ASSISTS), ("blip", BLIPS), ("trans", TRANSMISSIONS),
               ("rivals", RIVAL_COUNTS))
@@ -16474,7 +16500,7 @@ async def main():
                 save_stats()
             was_garage = in_garage
             # tick_busy_loop: Windows でもフレームの間隔がぴったり揃う (tick だと 15ms 単位でぶれて、カクつく)
-            dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(FPS)) / 1000.0   # スマホは 30 コマ/秒
+            dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(int(FPS_LIMITS.get(settings.get("fps"), {"name": ""}) and settings.get("fps") or FPS))) / 1000.0   # スマホは 30 コマ/秒
             frame_start = time.perf_counter()
             dt = min(dt, 0.05)  # ウィンドウ移動などで dt が跳ねるのを防ぐ
             elapsed += dt
@@ -16778,12 +16804,15 @@ async def main():
             lod_timer += dt
             if lod_timer > 0.5:
                 lod_timer = 0.0
-                budget = 1000.0 / FPS
+                budget = 1000.0 / max(FPS, int(settings.get("fps") or FPS))
                 if work_ms > budget * 0.8 and draw_segs > 60:
                     draw_segs -= 10
                 elif work_ms < budget * 0.5 and draw_segs < (80 if MOBILE else DRAW_SEGS):
                     draw_segs += 10
             hud.draw_segs = draw_segs
+            if not in_garage:   # 今の FPS (右下に小さく)
+                fps_now = clock.get_fps()
+                blit_text(screen, f"{fps_now:.0f} FPS", hud.font_tiny, (150, 155, 165), bottomright=(SCREEN_W - 6, SCREEN_H - 4))
             if touch:
                 touch.draw(screen, in_garage)
             pygame.display.flip()
