@@ -1614,6 +1614,105 @@ ENGINES = {
         "chassis": {"gears": [2.79, 1.85, 1.36, 1.03, 0.82], "drive_lock": "4WD", "drive_front": 0.5,
                     "front_weight": 0.60, "cg_height": 0.50, "wheelbase": 2.51, "track": 1.47, "tire_grip": 1.0},
     },
+    "evo4": {
+        "name": "MITSUBISHI LANCER EVOLUTION IV  4G63 TURBO",
+        "desc": "1996: new body, 280 PS, 352 Nm and the first AYC. Twin-scroll turbo spools earlier than the III.",
+        "mass": 1350, "idle": 850, "redline": 7500, "tach_max": 9000,
+        "peak_torque": 205.0, "peak_rpm": 4200.0, "width": 5800.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.53, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.72, "spool_start": 2500, "spool_full": 3700, "lag": 0.5},
+        "chassis": {"gears": [2.75, 1.8, 1.31, 1.0, 0.8], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.51, "track": 1.47, "tire_grip": 1.0},
+    },
+    "evo5": {
+        "name": "MITSUBISHI LANCER EVOLUTION V  4G63 TURBO",
+        "desc": "1998 WRC homologation: wide fenders, 1510 mm track, Brembos, 373 Nm. Planted and brutal out of corners.",
+        "mass": 1360, "idle": 850, "redline": 7500, "tach_max": 9000,
+        "peak_torque": 215.0, "peak_rpm": 4000.0, "width": 5800.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.53, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.73, "spool_start": 2500, "spool_full": 3600, "lag": 0.5},
+        "chassis": {"gears": [2.79, 1.85, 1.36, 1.03, 0.82], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.51, "track": 1.51, "tire_grip": 1.05},
+    },
+    "evo6": {
+        "name": "MITSUBISHI LANCER EVOLUTION VI  4G63 TURBO",
+        "desc": "1999: titanium-aluminide turbo, better cooling, 373 Nm. The Makinen era rally car for the road.",
+        "mass": 1360, "idle": 850, "redline": 7500, "tach_max": 9000,
+        "peak_torque": 215.0, "peak_rpm": 4000.0, "width": 5800.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.53, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.74, "spool_start": 2400, "spool_full": 3500, "lag": 0.45},
+        "chassis": {"gears": [2.79, 1.85, 1.36, 1.03, 0.82], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.51, "track": 1.51, "tire_grip": 1.05},
+    },
+    "evo7": {
+        "name": "MITSUBISHI LANCER EVOLUTION VII  4G63 TURBO",
+        "desc": "2001: Cedia-based body, ACD active centre diff, 383 Nm. Turns in sharper than the older Evos.",
+        "mass": 1400, "idle": 850, "redline": 7500, "tach_max": 9000,
+        "peak_torque": 220.0, "peak_rpm": 3800.0, "width": 5900.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.53, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.74, "spool_start": 2400, "spool_full": 3500, "lag": 0.45},
+        "chassis": {"gears": [2.79, 1.85, 1.36, 1.03, 0.82], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.625, "track": 1.515, "tire_grip": 1.06},
+    },
+    "evo8": {
+        "name": "MITSUBISHI LANCER EVOLUTION VIII  4G63 TURBO 6MT",
+        "desc": "2003: Super AYC, 6-speed, 400 Nm. The front grips harder and the car rotates under power.",
+        "mass": 1410, "idle": 850, "redline": 7500, "tach_max": 9000,
+        "peak_torque": 228.0, "peak_rpm": 3600.0, "width": 6000.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.53, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.75, "spool_start": 2300, "spool_full": 3400, "lag": 0.42},
+        "chassis": {"gears": [2.91, 1.94, 1.43, 1.1, 0.88, 0.72], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.625, "track": 1.515, "tire_grip": 1.07},
+    },
+    "evo9": {
+        "name": "MITSUBISHI LANCER EVOLUTION IX  4G63 MIVEC TURBO",
+        "desc": "2005: MIVEC variable cam on the last 4G63, 400 Nm with sharper response and a longer top end.",
+        "mass": 1400, "idle": 850, "redline": 7800, "tach_max": 9000,
+        "peak_torque": 228.0, "peak_rpm": 3800.0, "width": 5600.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.53, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.75, "spool_start": 2100, "spool_full": 3200, "lag": 0.38},
+        "chassis": {"gears": [2.91, 1.94, 1.43, 1.1, 0.88, 0.72], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.625, "track": 1.515, "tire_grip": 1.07},
+    },
+    "evo10": {
+        "name": "MITSUBISHI LANCER EVOLUTION X  4B11 TURBO",
+        "desc": "2007: all-alloy 4B11, 280 PS, 422 Nm, S-AWC. Heavier and more stable - torque everywhere.",
+        "mass": 1520, "idle": 850, "redline": 7000, "tach_max": 9000,
+        "peak_torque": 240.0, "peak_rpm": 3500.0, "width": 5600.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.43, "cylinders": 4, "sound": "turbo4",
+        "turbo": {"bov": 'flutter', "boost": 1.0, "gain": 0.76, "spool_start": 2000, "spool_full": 3000, "lag": 0.4},
+        "chassis": {"gears": [2.86, 1.94, 1.42, 1.03, 0.8], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.6, "cg_height": 0.50, "wheelbase": 2.65, "track": 1.545, "tire_grip": 1.08},
+    },
+    "gr_yaris": {
+        "name": "TOYOTA GR YARIS  1.6 3-CYL TURBO 4WD",
+        "desc": "G16E-GTS: 272 PS, 370 Nm from a 1.6 triple, 1280 kg, GR-FOUR 4WD. Short, light and angry.",
+        "mass": 1280, "idle": 850, "redline": 7000, "tach_max": 9000,
+        "peak_torque": 215.0, "peak_rpm": 3600.0, "width": 6600.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 4.21, "cylinders": 3, "sound": "turbo4",
+        "turbo": {"bov": 'blowoff', "boost": 1.0, "gain": 0.72, "spool_start": 2200, "spool_full": 3200, "lag": 0.35},
+        "chassis": {"gears": [3.54, 2.24, 1.53, 1.18, 0.97, 0.83], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.59, "cg_height": 0.50, "wheelbase": 2.56, "track": 1.535, "tire_grip": 1.08},
+    },
+    "gr_yaris_r2": {
+        "name": "TOYOTA GR YARIS RALLY2  1.6 3-CYL TURBO SEQ",
+        "desc": "Rally2 car: 32 mm restrictor, 290 PS, 425 Nm, 5-speed sequential dog box, anti-lag. Built for gravel and jumps.",
+        "mass": 1230, "idle": 850, "redline": 7500, "tach_max": 9000,
+        "peak_torque": 240.0, "peak_rpm": 4200.0, "width": 4600.0, "min_frac": 0.35,
+        "engine_brake": 42.0, "inertia": 0.16, "rev_drop": 8000.0,
+        "final": 5.1, "cylinders": 3, "sound": "turbo4", "trans_default": "seq",
+        "turbo": {"bov": 'flutter', "boost": 1.1, "gain": 0.75, "spool_start": 2400, "spool_full": 3300, "lag": 0.25},
+        "chassis": {"gears": [2.92, 2.06, 1.62, 1.32, 1.1], "drive_lock": "4WD", "drive_front": 0.5,
+                    "front_weight": 0.57, "cg_height": 0.50, "wheelbase": 2.56, "track": 1.62, "tire_grip": 1.12, "diff_lock": 0.6},
+    },
     "z34": {
         "name": "NISSAN FAIRLADY Z (Z34)  3.7 V6",
         "desc": "Big naturally aspirated V6, 336 PS. Short and wide, lots of grip and a gruff, rising howl.",
@@ -9778,6 +9877,18 @@ for _k, _g in {"e30": "kidney", "e46": "kidney", "e90_s65": "kidney", "r8": "sin
     CAR_STYLES.setdefault(_k, {})["grille"] = _g
 CAR_STYLES["mustang"]["stripes"] = ((240, 240, 242), 0.07, 0.17)       # 白い 2 本線
 CAR_STYLES["evo3"]["hood_vents"] = True
+# ランエボ IV〜X・GR ヤリス: 見た目は III を元に色・形を少し変える
+for _k, _c, _sh in (("evo4", (240, 240, 240), ("sedan", 4.33, 1.69)), ("evo5", (200, 20, 30), ("sedan", 4.35, 1.77)),
+                    ("evo6", (240, 240, 240), ("sedan", 4.35, 1.77)), ("evo7", (30, 60, 150), ("sedan", 4.45, 1.77)),
+                    ("evo8", (240, 190, 20), ("sedan", 4.49, 1.77)), ("evo9", (190, 195, 202), ("sedan", 4.49, 1.77)),
+                    ("evo10", (200, 20, 30), ("sedan", 4.50, 1.81)), ("gr_yaris", (240, 240, 242), ("hatch", 3.995, 1.805)),
+                    ("gr_yaris_r2", (30, 30, 34), ("hatch", 4.10, 1.875))):
+    CAR_COLORS[_k] = _c
+    CAR_SHAPES[_k] = _sh
+    CAR_STYLES[_k] = dict(CAR_STYLES["evo3"]) if _k.startswith("evo") else dict(CAR_STYLES.get("gc8_rally" if _k == "gr_yaris_r2" else "gc8", {}))
+    if _k.startswith("gr"):
+        CAR_STYLES[_k].pop("belt", None); CAR_STYLES[_k].pop("cabin", None)
+CAR_STYLES["gr_yaris_r2"]["two_tone"] = (200, 20, 30)
 CAR_STYLES["gdb"]["hood_vents"] = False
 CAR_STYLES["gt3rs"]["hood_vents"] = True
 CAR_STYLES["r34"]["hood_vents"] = True
@@ -14641,7 +14752,6 @@ def car_stats(engine_key, drive_key="FR", tune=None):
 class Garage:
     ROWS = [("COURSE", "course"), ("CAR", "engine"), ("TUNING", "tune"), ("DRIVE", "drive"),
             ("GEARBOX", "trans"), ("COCKPIT", "cockpit"), ("ASSIST", "assist"), ("SHIFT DOWN", "blip"),
-            ("RIVALS", "rivals"), ("RIVAL CAR", "rival_car"), ("RIVAL SKILL", "rival_skill"),
             ("WEATHER", "weather"), ("DRIFT ASSIST", "drift"), ("BGM", "bgm")]
     RECT = pygame.Rect(110, 34, 1060, 636)
     # 棒グラフの基準 (この値で棒がいっぱい)
@@ -14879,18 +14989,11 @@ class TuningScreen:
         self.font_small = pygame.font.Font(None, 24)
 
     def rows(self, base):
-        rows = ["map", "throttle_map", "rev_limit"]
+        # 簡単にした: ブースト・タイヤ・足回りだけ (ほかの項目は外した。落ちる原因を減らすため)
+        rows = []
         if base.get("turbo"):
             rows.append("boost")
-        elif not base.get("supercharger") and not base.get("chassis", {}).get("bike"):
-            rows.append("sc_kit")     # NA 車にはスーパーチャージャーを付けられる
-        rows += ["exhaust"]
-        if not base.get("ev"):
-            rows.append("bore")
-        if base.get("turbo"):
-            rows.append("anti_lag")
-        return rows + ["final", "cross", "weight", "fuel_tank", "fuel_fill", "tire", "wing", "brake_bias", "brake_power",
-                       "springs", "arb_f", "arb_r", "camber_f", "camber_r", "lsd_type", "lsd_lock", "paint", "preset", "reset", "back"]
+        return rows + ["tire", "springs", "arb_f", "arb_r", "reset", "back"]
 
     def handle_key(self, key, tune, base, drive_key):
         """戻り値: "back" / "changed" / None"""
@@ -16245,11 +16348,9 @@ async def main():
         c.blip_assist = settings["blip"] == "assist"
         r = Race(c, t, settings["assist"])
         r.drift_k = DRIFT_ASSISTS[settings["drift"]]["k"]
-        if COURSES[settings["course"]].get("n24"):   # 24 時間: ライバルは 5 台、全員プロドライバーに固定
-            r.rivals = Rivals(t, settings["engine"], "5", settings["rival_car"], "11", settings["rival_cars"])
-        else:
-            r.rivals = Rivals(t, settings["engine"], settings["rivals"], settings["rival_car"],
-                              settings["rival_skill"], settings["rival_cars"])   # ライバル車 (OFF なら 0 台)
+        settings["rivals"] = "off"   # ライバル機能は外した (いつもタイムアタック)
+        r.rivals = Rivals(t, settings["engine"], "off", settings["rival_car"],
+                          settings["rival_skill"], settings["rival_cars"])
         r.rivals.reset(r)
         r.wx = WeatherSystem(t) if settings["weather"] == "random" else None   # 天気が変わる
         h.wx = r.wx
