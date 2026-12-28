@@ -431,6 +431,19 @@ def apply_tune(base, tune):
     if not tune:
         return base
     t = dict(default_tune(), **tune)
+    # 古いセーブや壊れた値は純正に戻す (型が違うと車が作れずに固まる)
+    d0 = default_tune()
+    for k_, v_ in list(t.items()):
+        if k_ not in d0:
+            continue
+        ok = (isinstance(v_, list) and len(v_) == MAP_POINTS) if k_ == "map" else \
+             (v_ is None or isinstance(v_, (int, float))) if k_ == "brake_bias" else \
+             isinstance(v_, (int, float)) and not isinstance(v_, bool) and math.isfinite(v_)
+        if not ok:
+            t[k_] = d0[k_]
+    if t["tire"] >= len(TIRE_TYPES) or t["tire"] < 0:
+        t["tire"] = 0
+    t["tire"] = int(t["tire"])
     e = dict(base)
     ch = dict(DEFAULT_CHASSIS, **base.get("chassis", {}))
     # エンジンマップ: 回転数ごとのトルクの倍率 (純正のアイドル〜レッドラインを等分した点)
@@ -15005,6 +15018,81 @@ class Garage:
 # ============================================================
 # チューニング画面 (エンジンマップと部品の調整)
 # ============================================================
+class SimpleTuning:
+    """作り直したチューニング画面。値を変えて保存するだけ (重い処理は何もしない)。
+    車への反映は、この画面を出たときに 1 回だけ行う (音は作り直さない)"""
+    ITEMS = [
+        ("boost", "BOOST", [0.8, 0.9, 1.0, 1.1, 1.2, 1.3], lambda v: f"x{v:.1f}", True),
+        ("tire", "TIRES", None, lambda v: TIRE_TYPES[int(v)][0], False),
+        ("springs", "SPRINGS", [0.8, 0.9, 1.0, 1.15, 1.3, 1.5], lambda v: f"x{v:.2f}", False),
+        ("arb_f", "FRONT ANTI-ROLL BAR", [0.6, 0.8, 1.0, 1.2, 1.4, 1.6], lambda v: f"x{v:.1f}", False),
+        ("arb_r", "REAR ANTI-ROLL BAR", [0.6, 0.8, 1.0, 1.2, 1.4, 1.6], lambda v: f"x{v:.1f}", False),
+    ]
+
+    def __init__(self):
+        self.row = 0
+        self.font = pygame.font.Font(None, 40)
+        self.small = pygame.font.Font(None, 26)
+
+    def rows(self, base):
+        r = [it for it in self.ITEMS if not it[4] or base.get("turbo")]
+        return r + [("reset", "RESET TO STOCK", None, None, False), ("back", "BACK", None, None, False)]
+
+    def _opts(self, it):
+        return it[2] if it[2] is not None else list(range(len(TIRE_TYPES)))
+
+    def handle_key(self, key, tune, base, drive_key):
+        rows = self.rows(base)
+        self.row = max(0, min(self.row, len(rows) - 1))
+        if key == pygame.K_UP:
+            self.row = (self.row - 1) % len(rows)
+            return None
+        if key == pygame.K_DOWN:
+            self.row = (self.row + 1) % len(rows)
+            return None
+        k = rows[self.row][0]
+        if key in (pygame.K_RETURN, pygame.K_SPACE):
+            if k == "back":
+                return "back"
+            if k == "reset":
+                tune.clear()
+                tune.update(default_tune())
+                return True
+        if key in (pygame.K_LEFT, pygame.K_RIGHT) and k not in ("back", "reset"):
+            opts = self._opts(rows[self.row])
+            cur = tune.get(k, default_tune()[k])
+            try:
+                i = min(range(len(opts)), key=lambda j: abs(float(opts[j]) - float(cur)))
+            except (TypeError, ValueError):
+                i = opts.index(default_tune()[k]) if default_tune()[k] in opts else 0
+            i = max(0, min(len(opts) - 1, i + (1 if key == pygame.K_RIGHT else -1)))
+            tune[k] = opts[i]
+            return True
+        return None
+
+    def draw(self, screen, engine, tune, drive_key, car):
+        screen.fill((14, 16, 22))
+        base = ENGINES.get(engine, {})
+        blit_text(screen, "TUNING", self.font, (240, 200, 90), topleft=(80, 70))
+        blit_text(screen, base.get("name", engine)[:60], self.small, (200, 205, 215), topleft=(80, 110))
+        rows = self.rows(base)
+        self.row = max(0, min(self.row, len(rows) - 1))
+        for n, it in enumerate(rows):
+            y = 170 + n * 52
+            sel = n == self.row
+            if sel:
+                pygame.draw.rect(screen, (40, 46, 60), (70, y - 8, 1140, 44), border_radius=8)
+            blit_text(screen, it[1], self.font, (255, 255, 255) if sel else (170, 175, 185), topleft=(90, y))
+            if it[3] is not None:
+                try:
+                    v = it[3](tune.get(it[0], default_tune()[it[0]]))
+                except Exception:
+                    v = "?"
+                blit_text(screen, f"<  {v}  >" if sel else v, self.font, (120, 210, 255), topright=(1190, y))
+        blit_text(screen, "UP/DOWN: choose   LEFT/RIGHT: change   ENTER: select   TAB: next tab   (applied when you leave this screen)",
+                  self.small, (140, 145, 155), topleft=(80, 660))
+
+
 class TuningScreen:
     """↑↓ で項目、←→ で値を変える。ENGINE MAP で Enter を押すと、回転数ごとのトルクを直接いじれる"""
 
@@ -16448,7 +16536,8 @@ async def main():
     await asyncio.sleep(0)
     sound.set_bgm(settings["bgm"])
     garage = Garage()
-    tuning = TuningScreen()
+    tuning = SimpleTuning()
+    tune_dirty = False
     builder = BuilderScreen(custom_specs)
     car_select = CarSelectScreen()
     course_select = CourseSelectScreen()
@@ -16485,6 +16574,9 @@ async def main():
             except Exception:
                 pass
         try:
+            if tune_dirty and tab != "tuning":
+                tune_dirty = False
+                car, track, race, hud = build()
             if sound_dirty and tab != "tuning":
                 screen.fill((10, 12, 16))
                 blit_text(screen, "Updating engine sound...", pygame.font.Font(None, 40), (220, 224, 232),
@@ -16569,12 +16661,9 @@ async def main():
                     result = tuning.handle_key(k, tune, ENGINES[settings["engine"]], car.drive_key)
                     if result == "back":
                         tab = "garage"
-                    if result:   # 変えたらすぐ保存して、車を作り直す
+                    if result:   # 保存だけ。車への反映は画面を出るときに 1 回
                         save_tunes(tunes)
-                        car, track, race, hud = build()
-                        # 音の作り直しは数秒かかるので、チューニング画面を出るときにまとめて 1 回だけやる
-                        # (←→ を押すたびに作り直すと、そのたびに固まる)
-                        sound_dirty = True
+                        tune_dirty = True
                 elif in_garage and tab == "builder":
                     result = builder.handle_key(k, event.unicode)
                     if result == "back":
