@@ -13014,6 +13014,35 @@ class HUD:
         f = 330.0 / (z2 + 9.0)   # 遠近 (9 m 離れたカメラ。1 m がおよそ 37 px)
         return (ATT_RECT.width * 0.5 + x1 * f, ATT_RECT.height * 0.56 - y2 * f)
 
+    def _glass_overlay(self):
+        """フロントガラス: 上のぼかし (サンシェード)・斜めの映り込み・四隅の減光。一度だけ作る"""
+        g = getattr(self, "_glass", None)
+        if g is not None:
+            return g
+        W, H = SCREEN_W, self.view_bottom
+        small = pygame.Surface((160, max(2, H * 160 // W)), pygame.SRCALPHA)
+        sw, sh = small.get_size()
+        for y in range(sh):
+            for x in range(sw):
+                u, v = x / (sw - 1), y / (sh - 1)
+                d = math.hypot((u - 0.5) * 1.25, (v - 0.55) * 1.1)
+                a = clamp((d - 0.42) * 260, 0, 120)                       # 周辺減光
+                top = clamp((0.16 - v) * 900, 0, 70)                      # 上のサンシェード (濃い青)
+                streak = math.exp(-((u * 0.9 + v * 0.55 - 0.62) / 0.05) ** 2) * 16   # 斜めの映り込み
+                streak += math.exp(-((u * 0.9 + v * 0.55 - 0.78) / 0.025) ** 2) * 10
+                if streak > a + top:
+                    small.set_at((x, y), (235, 240, 255, int(streak)))
+                else:
+                    c = (6, 10, 26) if top > a else (0, 0, 0)
+                    small.set_at((x, y), (*c, int(min(160, a + top))))
+        g = pygame.transform.smoothscale(small, (W, H))
+        try:
+            g = g.convert_alpha()   # 画面と同じ形式にすると貼るのが速い
+        except pygame.error:
+            pass
+        self._glass = g
+        return g
+
     def draw_attitude(self, surf, race):
         """半透明の 3D 表示: 車体のロール・ピッチ (x4 で強調)、4輪の荷重とグリップ使用率、Gメーター"""
         r = ATT_RECT
@@ -13040,7 +13069,14 @@ class HUD:
         gx = clamp(-race.lat_acc / GRAVITY, -1.6, 1.6)
         gz = clamp(race.long_acc / GRAVITY, -1.6, 1.6) * -1.0   # 減速 (long_acc < 0) で前へ
         gpt = P(gx * g_scale, 0.0, gz * g_scale)
+        trail = self.__dict__.setdefault("_g_trail", [])
+        trail.append(gpt)
+        del trail[:-28]
+        for n_, tp in enumerate(trail[:-1]):   # G の軌跡 (古いほど暗い)
+            k_ = (n_ + 1) / len(trail)
+            pygame.draw.circle(s, (int(255 * k_), int(150 + 64 * k_), int(40 * k_)), tp, max(1, int(3 * k_)))
         pygame.draw.line(s, (255, 214, 80), P(0, 0, 0), gpt, 2)
+        pygame.draw.circle(s, (255, 214, 80, 70), gpt, 11)   # 光
 
         # --- 進んでいる向き (車の向きとのずれ = 横滑り) ---
         sa = getattr(race, "slide_angle", 0.0)
@@ -13189,8 +13225,18 @@ class HUD:
         x0, y0 = WHEEL_CENTER[0] - WHEEL_R_OUT - 10, max(0, WHEEL_CENTER[1] - WHEEL_R_OUT - 10)
         key = (id(self.style), round(steer * 135.0 / 0.4))
         c = getattr(self, "_wheel_cache", None)
+        moving = key != getattr(self, "_wheel_last", None)
+        self._wheel_last = key
+        if moving and (c is None or c[0] != key):   # 回している最中は直接描く (使い回せないので)
+            self._draw_steering_wheel(surf, steer)
+            return
         if c is None or c[0] != key:
             img = c[1] if c is not None else pygame.Surface((2 * WHEEL_R_OUT + 20, SCREEN_H - y0), pygame.SRCALPHA)
+            if c is None:
+                try:
+                    img = img.convert_alpha()
+                except pygame.error:
+                    pass
             img.fill((0, 0, 0, 0))
             img.set_clip(None)
             saved = WHEEL_CENTER
@@ -13307,17 +13353,17 @@ class HUD:
     def draw_tire_panel(self, surf, race, y):
         """タイヤの温度 (青 = 冷えている / 緑 = ちょうどよい / 赤 = 熱すぎる) と残り"""
         lo, hi, _c, _r = race._tire_props()
-        x = 1072
-        surf.blit(self._box(190, 82, 10), (x, y))
+        x = 1020
+        surf.blit(self._box(242, 82, 10), (x, y))
         tname = TIRE_TYPES[race.car.eng.get("tire_type", 0)][0]
         car = race.car
         ff = car.fuel / max(1.0, car.fuel_tank)
         fy = y + 62
         blit_text(surf, "FUEL", self.font_tiny, self.GREY, midleft=(x + 10, fy + 5))
-        pygame.draw.rect(surf, (40, 42, 50), (x + 50, fy, 112, 10), border_radius=3)
+        pygame.draw.rect(surf, (40, 42, 50), (x + 50, fy, 96, 10), border_radius=3)
         fc = self.GREEN if ff > 0.3 else self.AMBER if ff > 0.1 else self.RED
-        pygame.draw.rect(surf, fc, (x + 50, fy, int(112 * ff), 10), border_radius=3)
-        blit_text(surf, f"{car.fuel:3.0f}L", self.font_tiny, self.WHITE, midleft=(x + 164, fy + 5))
+        pygame.draw.rect(surf, fc, (x + 50, fy, int(96 * ff), 10), border_radius=3)
+        blit_text(surf, f"{car.fuel:3.0f}L", self.font_tiny, self.WHITE, midleft=(x + 150, fy + 5))
         if car.eng.get("hybrid") or car.eng.get("ev"):
             self.draw_power_meter(surf, car, x, y + 88)
         # ピット: 区画の中なら案内、作業中なら進み具合
@@ -13357,6 +13403,20 @@ class HUD:
             surf.blit(self._box(r.width + 24, r.height + 12, 10), r.inflate(24, 12))
             surf.blit(img, r)
         blit_text(surf, f"TIRES  {tname}", self.font_tiny, self.GREY, topleft=(x + 10, y + 5))
+        # 上から見た車と 4 本のタイヤ (色 = 温度、中の棒 = 残り)
+        lat = race.lat_acc / GRAVITY
+        for k, (temp, wear) in enumerate(((race.tire_temp_f, race.tire_wear_f), (race.tire_temp_r, race.tire_wear_r))):
+            for side in (-1, 1):
+                wp_ = race.tire_warm(temp) * 100.0 * (1 + 0.06 * clamp(-lat * side, -1, 1))   # 外側のタイヤが熱い
+                c_ = (lerp_color((90, 150, 255), self.GREEN, clamp(wp_ / 70.0, 0, 1)) if wp_ < 70 else
+                      self.GREEN if wp_ <= 80 else self.AMBER if wp_ < 95 else self.RED)
+                tx, ty = x + 214 + side * 15 - 6, y + 14 + k * 34
+                pygame.draw.rect(surf, (20, 20, 24), (tx - 1, ty - 1, 14, 24), border_radius=4)
+                pygame.draw.rect(surf, c_, (tx, ty, 12, 22), border_radius=4)
+                hh = int(18 * clamp(wear, 0, 1))
+                pygame.draw.rect(surf, (20, 22, 28), (tx + 4, ty + 2, 4, 18), border_radius=2)
+                pygame.draw.rect(surf, (240, 240, 240), (tx + 4, ty + 20 - hh, 4, hh), border_radius=2)
+        pygame.draw.rect(surf, (170, 176, 190), (x + 205, y + 10, 18, 62), 2, border_radius=9)   # 車体
         for k, (lab, temp, wear) in enumerate((("F", race.tire_temp_f, race.tire_wear_f),
                                                 ("R", race.tire_temp_r, race.tire_wear_r))):
             yy = y + 24 + k * 18
@@ -13371,10 +13431,10 @@ class HUD:
                 col = self.RED
             blit_text(surf, lab, self.font_tiny, self.GREY, midleft=(x + 10, yy + 5))
             blit_text(surf, f"{wp:3.0f}%", self.font_small, col, midleft=(x + 26, yy + 5))
-            pygame.draw.rect(surf, (40, 42, 50), (x + 92, yy, 70, 10), border_radius=3)
+            pygame.draw.rect(surf, (40, 42, 50), (x + 88, yy, 56, 10), border_radius=3)
             wc = self.GREEN if wear > 0.5 else self.AMBER if wear > 0.25 else self.RED
-            pygame.draw.rect(surf, wc, (x + 92, yy, int(70 * wear), 10), border_radius=3)
-            blit_text(surf, f"{wear * 100:3.0f}", self.font_tiny, self.WHITE, midleft=(x + 166, yy + 5))
+            pygame.draw.rect(surf, wc, (x + 88, yy, int(56 * wear), 10), border_radius=3)
+            blit_text(surf, f"{wear * 100:3.0f}", self.font_tiny, self.WHITE, midleft=(x + 150, yy + 5))
 
     def draw_local_map(self, surf, race, rivals):
         """ミニマップ: 自分を真ん中に、進む向きを上にした周り 450m の地図 (半透明)。M キーでコース全体の地図に"""
@@ -13749,6 +13809,11 @@ class HUD:
 
         if self.theme.get("rain"):   # 雨: 窓の外を流れる雨粒
             self.draw_rain(surf, car.speed)
+        g_ = self._glass_overlay()   # フロントガラスの上のぼかし + 周辺減光 (真ん中は透明なので、端だけ貼る)
+        gw_, gh_ = g_.get_size()
+        surf.blit(g_, (0, 0), (0, 0, gw_, 120))
+        surf.blit(g_, (0, 120), (0, 120, 230, gh_ - 120))
+        surf.blit(g_, (gw_ - 230, 120), (gw_ - 230, 120, 230, gh_ - 120))
         # ハンドルの絵は実際の前輪の切れ角に合わせて回す (運転支援の自動カウンターステアも見える)
         #   逆ハンを大きく当てているときは、ハンドルも大きく回る
         steer_visual = clamp(race.delta / race.max_delta, -2.6, 2.6) if race.max_delta > 0 else race.steer
