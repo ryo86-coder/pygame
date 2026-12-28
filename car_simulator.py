@@ -11625,18 +11625,16 @@ class HUD:
         if th["sun"]:
             ang, height, color = th["sun"]
             x = cx + ((ang - yaw + math.pi) % (2 * math.pi) - math.pi) * FOCAL
-            if -100 < x < W + 100:
-                aa_circle(surf, lerp_color(color, th["sky_horizon"], 0.5), (x, hz - height), 52)
-                aa_circle(surf, color, (x, hz - height), 34)
+            if -200 < x < W + 200:
+                glow = self._soft_glow(color)
+                surf.blit(glow, glow.get_rect(center=(int(x), int(hz - height))), special_flags=pygame.BLEND_RGB_ADD)
+                aa_circle(surf, lerp_color(color, (255, 255, 255), 0.5), (x, hz - height), 30)
         for ang, height, size in self.clouds:
             d = (ang - yaw + math.pi) % (2 * math.pi) - math.pi
             x = cx + d * FOCAL
             if -200 < x < W + 200:
-                y = hz - height
-                for ox, oy, rw, rh in ((0, 0, 70, 22), (-40, 8, 50, 16), (45, 6, 55, 18)):
-                    pygame.draw.ellipse(surf, th["cloud"],
-                                        (x + ox * size - rw * size, y + oy * size - rh * size,
-                                         rw * 2 * size, rh * 2 * size))
+                img = self._cloud_img(th["cloud"], size)
+                surf.blit(img, img.get_rect(center=(int(x), int(hz - height + 4 * size))))
         if th.get("stars"):  # 夜空の星 (向きに合わせて流れる)
             for ang, height, b in self.stars:
                 x = cx + ((ang - yaw + math.pi) % (2 * math.pi) - math.pi) * FOCAL
@@ -11650,6 +11648,7 @@ class HUD:
                               + 6 * math.sin(17 * a + 0.4 + off))
                 pts.append((x, hz - h))
             pygame.draw.polygon(surf, color, pts + [(W + 40, hz + 2), (-20, hz + 2)])
+            pygame.draw.aalines(surf, color, False, pts)   # 稜線をなめらかに
         if th.get("skyline"):  # 高速道路: 遠くのビル群 (向きごとに高さの決まった四角形)
             bucket = 0.025
             a0 = yaw + (0 - cx) / FOCAL
@@ -11667,8 +11666,58 @@ class HUD:
                             if (math.sin(wx * 12.9898 + wy * 78.233) * 43758.5) % 1.0 < 0.35:
                                 surf.fill((255, 214, 140), (wx, wy, 2, 2))
                 a += bucket
+        # 地平線のかすみ: 遠くの山のすそが空の色に溶ける
+        haze = self._haze_band(th["sky_horizon"], W)
+        surf.blit(haze, (0, hz - haze.get_height()))
         if hz < VB:
             pygame.draw.rect(surf, th["far_ground"], (0, hz, W, VB - hz))
+
+    def _soft_glow(self, color):
+        cache = self.__dict__.setdefault("_glow_cache", {})
+        g = cache.get(color)
+        if g is None:
+            n = 64
+            small = pygame.Surface((n, n))
+            for yy in range(n):
+                for xx in range(n):
+                    d = math.hypot(xx - n / 2 + 0.5, yy - n / 2 + 0.5) / (n / 2)
+                    k = max(0.0, 1.0 - d) ** 2.2 * 0.85
+                    small.set_at((xx, yy), tuple(int(c * k) for c in color))
+            g = cache[color] = pygame.transform.smoothscale(small, (300, 300))
+        return g
+
+    def _cloud_img(self, color, size):
+        cache = self.__dict__.setdefault("_cloud_cache", {})
+        key = (color, round(size, 1))
+        img = cache.get(key)
+        if img is None:
+            K = 3
+            w, h = int(240 * size), int(80 * size)
+            big = pygame.Surface((w * K, h * K), pygame.SRCALPHA)
+            shade = lerp_color(color, (120, 130, 150), 0.25)
+            for ox, oy, rw, rh in ((0, 0, 70, 22), (-40, 8, 50, 16), (45, 6, 55, 18), (-15, -10, 40, 16), (20, -8, 36, 14)):
+                cx_, cy_ = w * K / 2 + ox * size * K, h * K / 2 + oy * size * K
+                pygame.draw.ellipse(big, shade, (cx_ - rw * size * K, cy_ - rh * size * K + 5 * size * K, rw * 2 * size * K, rh * 2 * size * K))
+            for ox, oy, rw, rh in ((0, 0, 70, 22), (-40, 8, 50, 16), (45, 6, 55, 18), (-15, -10, 40, 16), (20, -8, 36, 14)):
+                cx_, cy_ = w * K / 2 + ox * size * K, h * K / 2 + oy * size * K
+                pygame.draw.ellipse(big, color, (cx_ - rw * size * K * 0.94, cy_ - rh * size * K, rw * 2 * size * K * 0.94, rh * 1.7 * size * K))
+            img = pygame.transform.smoothscale(big, (w, h))
+            img.set_alpha(235)
+            cache[key] = img
+        return img
+
+    def _haze_band(self, color, W):
+        cache = self.__dict__.setdefault("_haze_cache", {})
+        key = (color, W)
+        g = cache.get(key)
+        if g is None:
+            h = 70
+            g = pygame.Surface((W, h), pygame.SRCALPHA)
+            for yy in range(h):
+                a = int(150 * (yy / (h - 1)) ** 1.6)
+                pygame.draw.line(g, (*color, a), (0, yy), (W, yy))
+            cache[key] = g
+        return g
 
     def draw_world(self, surf, race, hz, cx):
         track = race.track
@@ -11802,6 +11851,13 @@ class HUD:
                     quad(col((168, 168, 162)), ws_ * (rh + cw * 0.5), cw * 0.5)
                     quad(col((96, 96, 94)), ws_ * (rh + cw * 0.5), 0.07)
                 quad(col(road_c), 0, rh)
+                if detail:   # 道のふちをなめらかに (ギザギザを目立たなくする)
+                    rc_ = col(road_c)
+                    pygame.draw.aaline(surf, rc_, (x1 - rh * s1, y1), (x2 - rh * s2, y2))
+                    pygame.draw.aaline(surf, rc_, (x1 + rh * s1, y1), (x2 + rh * s2, y2))
+                    cc_ = col(th["curb"][i % 2])
+                    pygame.draw.aaline(surf, cc_, (x1 - (rh + cw) * s1, y1), (x2 - (rh + cw) * s2, y2))
+                    pygame.draw.aaline(surf, cc_, (x1 + (rh + cw) * s1, y1), (x2 + (rh + cw) * s2, y2))
                 if th.get("wet") and detail and stripe == 0:   # 濡れた路面: 空がうっすら映る
                     quad(col(lerp_color(road_c, th["sky_horizon"], 0.16)), 0, rh * 0.45)
                 pe1 = track.pit_ext[i] if track.pit_lanes else 0.0
@@ -12325,16 +12381,26 @@ class HUD:
             if len(cache) > 5000:
                 cache.clear()
             wpx, hpx = int(2 * half * sq) + 4, int((up + down) * sq) + 4
-            img = pygame.Surface((wpx, hpx), pygame.SRCALPHA)
             ox, oy = wpx / 2, up * sq + 2
+            SS = 2 if sq > 1.2 else 1   # 近くの大きい物は 2 倍で描いて縮める (ふちがなめらか)
+            img = pygame.Surface((wpx * SS, hpx * SS), pygame.SRCALPHA)
             self._in_cache = True
             try:
-                self.draw_sprite(img, kind, ox, oy, sq, fq / 20, road_w, 10 ** 6, 0.37 + v * 1.618)
+                self.draw_sprite(img, kind, ox * SS, oy * SS, sq * SS, fq / 20, road_w, 10 ** 6, 0.37 + v * 1.618)
             finally:
                 self._in_cache = False
+            if SS > 1:
+                img = pygame.transform.smoothscale(img, (wpx, hpx))
             box = img.get_bounding_rect()
             if box.width == 0:
                 hit = (None, 0, 0)
+            elif SS > 1:
+                part = img.subsurface(box).copy()
+                try:
+                    part = part.convert_alpha()
+                except pygame.error:
+                    pass
+                hit = (part, int(ox) - box.x, int(oy) - box.y)
             else:
                 # 半透明の所は無いので、透明色 1 色の絵にする (貼るのが速い)
                 part = img.subsurface(box)
