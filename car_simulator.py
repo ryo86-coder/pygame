@@ -15173,27 +15173,124 @@ class SimpleTuning:
             return True
         return None
 
+    HELP = {
+        "boost": "Turbo pressure. More boost = more power, but more lag and wheelspin.",
+        "tire": "Tire compound. Softer = more grip, but wears and overheats faster.",
+        "springs": "Spring stiffness. Stiffer = sharper turn-in, less body roll, bumpier.",
+        "arb_f": "Front anti-roll bar. Stiffer front = more understeer (safer).",
+        "arb_r": "Rear anti-roll bar. Stiffer rear = more oversteer (rotates, can spin).",
+        "reset": "Put every setting back to stock.",
+        "back": "Back to the garage. Changes are applied when you leave this screen.",
+    }
+
+    def _bg(self):
+        bg = getattr(self, "_bg_img", None)
+        if bg is None:
+            bg = pygame.Surface((SCREEN_W, SCREEN_H))
+            for y in range(SCREEN_H):   # 上が濃紺、下が黒のグラデーション
+                u = y / SCREEN_H
+                pygame.draw.line(bg, (int(18 - 10 * u), int(22 - 13 * u), int(36 - 24 * u)), (0, y), (SCREEN_W, y))
+            for x in range(-SCREEN_H, SCREEN_W, 46):   # 斜めの細い線 (カーボン風)
+                pygame.draw.line(bg, (24, 28, 40), (x, SCREEN_H), (x + SCREEN_H, 0), 1)
+            pygame.draw.polygon(bg, (200, 24, 36), [(0, 0), (360, 0), (330, 8), (0, 8)])   # 左上の赤い帯
+            pygame.draw.polygon(bg, (60, 170, 240), [(SCREEN_W, SCREEN_H), (SCREEN_W - 300, SCREEN_H), (SCREEN_W - 280, SCREEN_H - 5), (SCREEN_W, SCREEN_H - 5)])
+            self._bg_img = bg
+        return bg
+
+    def _stats(self, engine, tune):
+        key = (engine, tuple(sorted((k, str(v)) for k, v in tune.items() if k != "map")))
+        if getattr(self, "_stat_key", None) != key:
+            self._stat_key = key
+            try:
+                e = apply_tune(ENGINES[engine], dict(tune))
+                ch = e.get("chassis", {})
+                ps = _engine_max_power(e)[0] * 1.36
+                grip = ch.get("tire_grip", 1.0) * TIRE_TYPES[int(tune.get("tire", 0)) % len(TIRE_TYPES)][1]
+                self._stat_val = (ps, e.get("mass", 0), grip, float(tune.get("springs", 1.0)),
+                                  float(tune.get("arb_f", 1.0)) - float(tune.get("arb_r", 1.0)))
+            except Exception:
+                self._stat_val = None
+        return self._stat_val
+
     def draw(self, screen, engine, tune, drive_key, car):
-        screen.fill((14, 16, 22))
+        screen.blit(self._bg(), (0, 0))
         base = ENGINES.get(engine, {})
-        blit_text(screen, "TUNING", self.font, (240, 200, 90), topleft=(80, 70))
-        blit_text(screen, base.get("name", engine)[:60], self.small, (200, 205, 215), topleft=(80, 110))
+        if not hasattr(self, "big"):
+            self.big = pygame.font.Font(None, 64)
+        blit_text(screen, "TUNING", self.big, (245, 245, 250), topleft=(70, 34))
+        blit_text(screen, base.get("name", engine)[:64], self.small, (150, 200, 255), topleft=(74, 84))
         rows = self.rows(base)
         self.row = max(0, min(self.row, len(rows) - 1))
+        d0 = default_tune()
         for n, it in enumerate(rows):
-            y = 170 + n * 52
+            y = 134 + n * 58
             sel = n == self.row
+            box = pygame.Rect(60, y - 10, 760, 48)
+            panel = pygame.Surface(box.size, pygame.SRCALPHA)
+            pygame.draw.rect(panel, (60, 120, 200, 70) if sel else (255, 255, 255, 14), panel.get_rect(), border_radius=8)
+            screen.blit(panel, box)
             if sel:
-                pygame.draw.rect(screen, (40, 46, 60), (70, y - 8, 1140, 44), border_radius=8)
-            blit_text(screen, it[1], self.font, (255, 255, 255) if sel else (170, 175, 185), topleft=(90, y))
-            if it[3] is not None:
-                try:
-                    v = it[3](tune.get(it[0], default_tune()[it[0]]))
-                except Exception:
-                    v = "?"
-                blit_text(screen, f"<  {v}  >" if sel else v, self.font, (120, 210, 255), topright=(1190, y))
-        blit_text(screen, "UP/DOWN: choose   LEFT/RIGHT: change   ENTER: select   TAB: next tab   (applied when you leave this screen)",
-                  self.small, (140, 145, 155), topleft=(80, 660))
+                pygame.draw.rect(screen, (235, 40, 50), (60, y - 10, 5, 48), border_radius=2)
+                pygame.draw.rect(screen, (90, 170, 255), box, 1, border_radius=8)
+            blit_text(screen, it[1], self.font, (255, 255, 255) if sel else (165, 172, 188), midleft=(82, y + 14))
+            if it[3] is None:
+                continue
+            k = it[0]
+            cur = tune.get(k, d0[k])
+            opts = self._opts(it)
+            try:
+                idx = min(range(len(opts)), key=lambda j: abs(float(opts[j]) - float(cur)))
+                stock = min(range(len(opts)), key=lambda j: abs(float(opts[j]) - float(d0[k])))
+            except (TypeError, ValueError):
+                idx, stock = 0, 0
+            # 段階のバー (水色 = 今の値、白い印 = 純正)
+            n_ = len(opts)
+            bx, bw = 420, 200
+            sw = (bw - (n_ - 1) * 4) / n_
+            for j in range(n_):
+                rx = bx + j * (sw + 4)
+                on = j <= idx
+                col = ((90, 200, 255) if j <= stock else (255, 170, 40)) if on else (48, 54, 68)
+                pygame.draw.rect(screen, col, (rx, y + 6, sw, 16), border_radius=3)
+                if j == stock:
+                    pygame.draw.rect(screen, (240, 240, 245), (rx, y + 25, sw, 3))
+            try:
+                v = it[3](cur)
+            except Exception:
+                v = "?"
+            blit_text(screen, v, self.font if len(v) <= 6 else self.small, (120, 210, 255) if sel else (200, 205, 215),
+                      midright=(806, y + 14))
+            if sel:
+                blit_text(screen, "<", self.font, (255, 255, 255), midright=(bx - 10, y + 14))
+                blit_text(screen, ">", self.font, (255, 255, 255), midleft=(bx + bw + 8, y + 14))
+        # 右側: 車の数字
+        px, py = 860, 124
+        panel = pygame.Surface((360, 330), pygame.SRCALPHA)
+        pygame.draw.rect(panel, (10, 14, 24, 190), panel.get_rect(), border_radius=12)
+        pygame.draw.rect(panel, (90, 170, 255, 90), panel.get_rect(), 1, border_radius=12)
+        screen.blit(panel, (px, py))
+        pygame.draw.line(screen, (235, 40, 50), (px + 14, py), (px + 80, py), 3)
+        blit_text(screen, "CAR DATA", self.small, (240, 200, 90), topleft=(px + 18, py + 14))
+        st_ = self._stats(engine, tune)
+        if st_:
+            ps, mass, grip, spr, bal = st_
+            items = [("POWER", f"{ps:.0f} PS", ps / 1000), ("WEIGHT", f"{mass:.0f} kg", (2200 - mass) / 1600),
+                     ("PS / TON", f"{ps / max(1, mass) * 1000:.0f}", ps / max(1, mass) * 1000 / 800),
+                     ("GRIP", f"{grip:.2f}", (grip - 0.7) / 1.0), ("STIFFNESS", f"x{spr:.2f}", (spr - 0.7) / 0.9)]
+            for n, (lab, val, f) in enumerate(items):
+                yy = py + 50 + n * 46
+                blit_text(screen, lab, self.small, (150, 158, 175), topleft=(px + 18, yy))
+                blit_text(screen, val, self.font, (245, 245, 250), topright=(px + 342, yy - 4))
+                pygame.draw.rect(screen, (40, 46, 60), (px + 18, yy + 26, 324, 6), border_radius=3)
+                pygame.draw.rect(screen, (90, 200, 255), (px + 18, yy + 26, int(324 * clamp(f, 0.02, 1)), 6), border_radius=3)
+            bal_t = "OVERSTEER" if bal < -0.15 else "UNDERSTEER" if bal > 0.15 else "NEUTRAL"
+            blit_text(screen, f"BALANCE  {bal_t}", self.small, (255, 170, 40) if bal_t != "NEUTRAL" else (120, 220, 140),
+                      topleft=(px + 18, py + 296))
+        # 説明
+        k = rows[self.row][0]
+        blit_text(screen, self.HELP.get(k, ""), self.small, (210, 215, 225), topleft=(74, 560))
+        blit_text(screen, "UP/DOWN: choose    LEFT/RIGHT: change    ENTER: select    TAB: next tab",
+                  self.small, (120, 126, 140), topleft=(74, 664))
 
 
 class TuningScreen:
