@@ -3729,7 +3729,12 @@ class Car:
                 self.battery = 1.0   # 全車 100% からスタート
             on = self.shift_timer <= 0 or seamless
             if on and not self._limiter_cut and self.battery > 0.0 and self.throttle > 0.05:
-                assist = motor_torque(self.rpm, hy) * self._torque_frac() * HYBRID_ASSIST
+                hyk = hy
+                if hy.get("launch_kw"):
+                    # 発進ブースト: 止まった所からは launch_kw まで一気に出す。速度が上がると、ふだんの kw (補助) に戻る
+                    lk = clamp(1.0 - (self.speed * 3.6 - hy.get("launch_kmh", 60.0) * 0.5) / (hy.get("launch_kmh", 60.0) * 0.5), 0.0, 1.0)
+                    hyk = dict(hy, kw=hy["kw"] + (hy["launch_kw"] - hy["kw"]) * lk)
+                assist = motor_torque(self.rpm, hyk) * self._torque_frac() * HYBRID_ASSIST
                 torque += assist
                 self.mot_kw = assist * w_eng
                 self.battery = max(0.0, self.battery - self.mot_kw * dt / hy["kwh"] / 3600.0)
@@ -10211,6 +10216,30 @@ ENGINES["dw_hybrid"].update(cam={"rpm": 6200, "gain": 0.18}, sound="v8_vtec_low"
                             redline=9000, tach_max=10000)
 ENGINES["dw_hybrid"]["supercharger"] = {"boost": 0.8, "gain": 1.0, "full_rpm": 1800, "whine": 0.45, "off_rpm": 4000, "off_kmh": 90.0}
 ENGINES["dw_hybrid"]["hybrid"] = {"kw": round(300 / HYBRID_ASSIST), "nm": round(900 / HYBRID_ASSIST), "kwh": 6.0, "regen_kw": 250}
+
+# ---- オリジナル: V8 VTEC (NA) + CVT + モーターのハイブリッド。
+#      発進は 150kW のモーターで一気に、ふだん (コーナーの立ち上がりなど) は 105kW で補助。回生ブレーキが強く、減速しやすい
+for _k, _drv, _ps, _nm, _mass, _desc, _look, _col, _shape, _grip, _style in (
+        ("v8h_mr", "MR", 380, "V8 VTEC HYBRID MR  SPORT CUSTOM  4.0 V8 NA + 150kW CVT",
+         1380, "Sport-custom mid-engine hybrid: a 4.0 NA V8 with VTEC that screams to 9000 rpm, a CVT that holds it on the cam, "
+               "and a motor that launches with 150 kW then helps with 105 kW. Strong regen makes braking easy.",
+         "f458", (230, 120, 20), ("super_mr", 4.50, 1.94), 1.12, {"wing": "big", "exhaust": 3, "rim": (30, 30, 34)}),
+        ("v8h_fr", "FR", 330, "V8 VTEC HYBRID FR  4.0 V8 NA + 150kW CVT",
+         1520, "Normal front-engine hybrid GT: NA V8 VTEC, CVT and a 150 kW launch motor that settles to 105 kW of assist. "
+               "Quiet in town, howls on the cam, and regen does most of the slowing down.",
+         "amg_gt", (40, 60, 110), ("super_fr", 4.60, 1.92), 1.0, {})):
+    _add_car(_k, "f458", look=_look, color=_col, shape=_shape, ps=_ps, name=_nm, desc=_desc, mass=_mass,
+             redline=9000, tach_max=10000, peak_rpm=7000.0, width=6500.0, cylinders=8, final=3.6,
+             chassis={"drive_lock": _drv, "front_weight": 0.43 if _drv == "MR" else 0.53, "tire_grip": _grip,
+                      "gears": [3.2, 2.2, 1.65, 1.3, 1.05, 0.86, 0.72], "trans_default": "cvt"},
+             style=_style)
+    ENGINES[_k].pop("turbo", None)
+    ENGINES[_k].update(cam={"rpm": 6000, "gain": 0.16}, sound="v8_vtec_low", sound_hi="v8_vtec", trans_default="cvt")
+    # モーター: ふだん 105kW、発進は 150kW (HYBRID_ASSIST 倍されるので割っておく)。回生は強め
+    ENGINES[_k]["hybrid"] = {"kw": round(105 / HYBRID_ASSIST), "launch_kw": round(150 / HYBRID_ASSIST), "launch_kmh": 60.0,
+                             "nm": round(420 / HYBRID_ASSIST), "kwh": 2.5, "regen_kw": 150, "regen_g": 0.9}
+    for _ in range(8):   # システム出力 (エンジン + モーター) を _ps に合わせる
+        ENGINES[_k]["peak_torque"] *= (_ps / max(1.0, _engine_max_power(ENGINES[_k])[0] * 1.36)) ** 0.8
 
 # ---- ディーゼルのル・マン プロトタイプ
 _add_car("r10_tdi", "787b", look="787b", color=(200, 200, 206), shape=("lmp", 4.65, 2.00), ps=650,
