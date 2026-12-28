@@ -8682,10 +8682,12 @@ class EngineSound:
             self._play("seq_lever", 0.7)
             if direction > 0 and thr > 0.5:
                 self._play("seq_cut", min(1.0, 0.7 + 0.3 * thr + 0.1 * self.exhaust_level))   # 全開のままのフラットシフト
-                if self.exhaust_level > 0 and random.random() < 0.35 * self.exhaust_level:
-                    self._play("pop", 0.6 + 0.2 * self.exhaust_level)   # 点火カットで排気が「パンッ」
+                # 点火カットで排気が「パンッ」(レース用は純正マフラーでも出る)
+                if random.random() < 0.45 + 0.3 * self.exhaust_level:
+                    self._play(random.choice([n for n in ("pop", "crackle") if n in self.fx] or ["seq_cut"]), 0.55 + 0.2 * self.exhaust_level)
             elif direction < 0:
                 self._play("crackle", 0.55)
+                self.seq_crackle = 0.6   # 自動ブリッピングの後、しばらく「パチパチ」
         elif tr == "dct":
             self._play("paddle", 0.55)
             self._play("dct_actuator", 0.6)       # クラッチを動かす装置の「カチャ」
@@ -8880,6 +8882,13 @@ class EngineSound:
                 # 抜けのいいマフラーは、ときどき大きな「ドパンッ」
                 if exl[1] > 1.0 and random.random() < 0.12 * exl[1] and "backfire" in self.fx:
                     self._play(random.choice(("backfire", "backfire2")), clamp(0.3 + 0.2 * exl[1], 0.0, 0.95))
+        # シーケンシャル: シフトダウンの直後と、高回転でアクセルを抜いた直後はパチパチが続く
+        if self.trans in ("seq", "dct") and self._prev_thr > 0.4 and car.throttle < 0.1 and rfrac > 0.5:
+            self.seq_crackle = max(getattr(self, "seq_crackle", 0.0), 0.7 if self.trans == "seq" else 0.35)
+        if getattr(self, "seq_crackle", 0.0) > 0:
+            self.seq_crackle -= 1.0 / 60.0
+            if random.random() < 0.2 and "crackle" in self.fx:
+                self._play(random.choice([n for n in ("crackle", "pop") if n in self.fx]), random.uniform(0.25, 0.5))
         # アクセルを高回転からパッと戻した瞬間の「パンッ」
         lift = self._prev_thr > 0.6 and car.throttle < 0.25 and rfrac > 0.55 and car.speed > 5
         self._prev_thr = car.throttle
