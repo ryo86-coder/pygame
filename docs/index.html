@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-28a";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-28b";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -435,7 +435,9 @@ function updateAudio(dt) {
   const f = (rpm - RPMS[0]) / 500, i0 = Math.floor(f), fr = f - i0;
   const load = car.blipT > 0 ? 1 : clamp(input.thr * (car.shiftT > 0 ? 0.2 : 1), 0, 1);
   for (const kind of ["on", "off"]) {
-    const arr = audio[kind], w = kind === "on" ? 0.25 + 0.75 * load : 0.75 * (1 - load) + 0.05;
+    // VTEC: カムが切り替わる回転を超えると、音が一段大きく鋭くなる (切り替え前は回すほどだんだん大きく)
+    const camK = CAR.cam ? (car.rpm >= CAR.cam ? 1 + 0.25 * load : 0.95 + 0.1 * clamp(car.rpm / CAR.cam, 0, 1) * load) : 1;
+    const arr = audio[kind], w = (kind === "on" ? 0.25 + 0.75 * load : 0.75 * (1 - load) + 0.05) * camK;
     for (let i = 0; i < arr.length; i++) {
       const a = arr[i]; if (!a) continue;
       let gv = i === i0 ? (1 - fr) : i === i0 + 1 ? fr : 0;

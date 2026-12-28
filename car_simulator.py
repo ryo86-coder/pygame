@@ -7099,7 +7099,7 @@ RIVAL_VOLUME = 0.55        # ライバルのエンジン音の大きさ (すぐ�
 SC_WHINE_VOLUME = 0.42
 INDUCTION_VOLUME = 0.38    # ターボ・スーパーチャージャーの吸気の「シュオォー」の大きさ
 SOUND_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__") or os.path.join(os.getcwd(), "x"))), "sound_cache")
-SOUND_CACHE_VERSION = "9"   # 音の作り方を変えたら上げる (古いまとめファイルを使わない)
+SOUND_CACHE_VERSION = "10"   # 音の作り方を変えたら上げる (古いまとめファイルを使わない)
 GEAR_WHINE_VOLUME = 0.8    # ドグミッションの歯車の音の大きさ (ヒューン・キュルキュルがはっきり聞こえるように)
 CVT_WHINE_VOLUME = 0.45    # CVT の「ヒーン」(プーリーとベルト/チェーン) の大きさ   # ドグミッションの歯車の音の大きさ
 SHIFT_VOLUME = 1.5         # 変速の音 (レバー・ドグ・クラッチ) の大きさの倍率     # スーパーチャージャーの「ヒュイーン」の大きさ
@@ -7914,6 +7914,26 @@ class EngineSound:
         Hp = 1.0 / (1.0 - g * damp * np.exp(-2j * math.pi * freqs * d / sr))
         y = np.fft.irfft(np.fft.rfft(y) * Hp, n)
         y -= y.mean()
+        # 6. 車体と周りの響き: 音がボディや路面・壁に当たって返ってくる短い残響 (20ms 前後)。
+        #    これが無いと「スピーカーの中で鳴っている」平たい音に聞こえる。低い音ほど長く残る
+        ir_n = int(0.06 * sr)
+        tir = np.arange(ir_n) / sr
+        irng = np.random.default_rng(17)
+        ir = irng.standard_normal(ir_n) * np.exp(-tir / 0.016)
+        for dt_ms, a_r in ((2.7, 0.55), (6.1, 0.4), (9.8, 0.28), (14.5, 0.18)):   # 床下・ボディ・路面からの早い反射
+            j = int(dt_ms / 1000.0 * sr)
+            if j < ir_n:
+                ir[j] += a_r * 6.0
+        IR = np.fft.rfft(ir, n)
+        IR /= np.max(np.abs(IR)) + 1e-9
+        IR *= 1.0 / (1.0 + (freqs / 2500.0) ** 2)            # 返ってくる音は高い所が丸い
+        wet = np.fft.irfft(np.fft.rfft(y) * IR, n)
+        wet /= np.sqrt(np.mean(wet * wet)) + 1e-9
+        y = y + (0.22 if load else 0.3) * wet
+        # 7. 低回転の「ドロドロ」: 1 サイクルに 1 回の大きなうねり (クランクの回転むら)。アイドル付近ほど強い
+        lo_k = clamp(1.0 - rfrac * 1.6, 0.0, 1.0)
+        if lo_k > 0:
+            y *= 1.0 + 0.18 * lo_k * np.sin(2 * math.pi * (1.0 / cycle) * tt + 0.7)
         # 平均の大きさで揃える → 踏んでいるときはなめらかに歪ませて力強く
         y /= np.sqrt(np.mean(y * y)) + 1e-9
         drive = (prof["drive"] if load else 1.2) * ex_tone[2]
