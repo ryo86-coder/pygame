@@ -7228,7 +7228,7 @@ ENGINE_BRAKE_VOLUME = 1.8   # エンジンブレーキ (アクセルを抜いた
 # ============================================================
 BGM_FILE = "bgm_euro_v1.wav"   # 重低音のユーロビート (前の曲は bgm_v1.wav)
 GFX_SCALE = {"normal": 1, "high": 1.5, "ultra": 2}   # 景色を何倍で描いて縮めるか
-GFX_LEVEL = ["high"]
+GFX_LEVEL = ["normal"]
 GFX_LEVELS = {
     "normal": {"name": "NORMAL  (fastest)"},
     "high": {"name": "HIGH  (smooth edges)"},
@@ -13663,7 +13663,7 @@ class HUD:
         grip *= min(getattr(race, "tire_mult_f", 1.0), getattr(race, "tire_mult_r", 1.0))   # タイヤの温度・減りも込み
         blit_text(surf, f"{txt}", self.font_tiny, col_, topleft=(x0 + 62, y0 + 50))
         blit_text(surf, f"GRIP {grip * 100:3.0f}%", self.font_tiny,
-                  (200, 204, 214) if grip > 0.9 else (240, 200, 60) if grip > 0.8 else (240, 80, 60), topright=(x0 + w_ - 6, y0 + 6))
+                  (200, 204, 214) if grip > 0.9 else (240, 200, 60) if grip > 0.8 else (240, 80, 60), topright=(x0 + w_ - 8, y0 + 52))
 
     def draw_standings(self, surf, race, rows):
         """順位表 (左上): 背景はほとんど透明。トップとの差は秒で"""
@@ -16766,6 +16766,16 @@ class Pedals:
 
 
 async def main():
+    if sys.platform == "win32":
+        # Windows の拡大表示 (125% / 150%) で画面がぼやけないように、ゲームが自分で画素を扱うと伝える
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
     pygame.init()
     screen = None
     for _try in range(40):      # ブラウザ版: 画面の準備ができるまで少し待つことがある
@@ -16795,7 +16805,7 @@ async def main():
     settings = {"course": "circuit", "engine": "s15", "drive": "FR", "cockpit": "sport",
                 "assist": "full", "blip": "assist", "trans": "mt", "rivals": "off",
                 "rival_car": "auto", "rival_skill": "6", "weather": "course", "rival_cars": ["auto"] * 8,
-                "drift": "normal", "bgm": "on", "fps": "120", "gfx": "high"}
+                "drift": "normal", "bgm": "on", "fps": "120", "gfx": "normal"}
     tables = (("course", visible_courses()), ("engine", ENGINES), ("drive", DRIVETRAINS),
               ("cockpit", COCKPITS), ("assist", ASSISTS), ("blip", BLIPS), ("trans", TRANSMISSIONS),
               ("rivals", RIVAL_COUNTS))
@@ -16839,7 +16849,7 @@ async def main():
                                 highway=bool(COURSES[settings["course"]].get("traffic_hw")))
             r.traffic.reset(r)
         # ゴースト: そのコースとその車のベストラップ (タイムアタックのときだけ走る)
-        h.ghost = Ghost.load(settings["course"], settings["engine"]) if not r.rivals.active else None
+        h.ghost = None   # ゴーストは外した
         best = best_times.get(f"{settings['course']}|{settings['engine']}")
         if best:
             r.best = best["time"]
@@ -16926,7 +16936,7 @@ async def main():
                 save_stats()
             was_garage = in_garage
             # tick_busy_loop: Windows でもフレームの間隔がぴったり揃う (tick だと 15ms 単位でぶれて、カクつく)
-            GFX_LEVEL[0] = settings.get("gfx", "high") if settings.get("gfx") in GFX_SCALE else "high"
+            GFX_LEVEL[0] = settings.get("gfx", "normal") if settings.get("gfx") in GFX_SCALE else "normal"
             dt = (clock.tick(30) if MOBILE else clock.tick_busy_loop(int(FPS_LIMITS.get(settings.get("fps"), {"name": ""}) and settings.get("fps") or FPS))) / 1000.0   # スマホは 30 コマ/秒
             frame_start = time.perf_counter()
             dt = min(dt, 0.05)  # ウィンドウ移動などで dt が跳ねるのを防ぐ
@@ -17188,8 +17198,7 @@ async def main():
                         save_stats()
                     if (not settings["engine"].startswith("_")
                             and save_best_time(best_times, settings["course"], settings["engine"], lap_t, rec)):
-                        hud.ghost = Ghost(rec, lap_t)
-                        hud.flash_message(f"NEW RECORD  {format_time(lap_t)}  - GHOST SAVED", 2.5)
+                        hud.flash_message(f"NEW RECORD  {format_time(lap_t)}", 2.5)
                 # シフト操作・クラッチ・段差・ブローオフなどのイベントを音と画面に伝える
                 events = car.events + race.events
                 car.events, race.events = [], []
