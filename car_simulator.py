@@ -11281,45 +11281,71 @@ class Gauge:
         return self.START_DEG - self.SWEEP * t
 
     def _build_face(self, major, minor, label_fn, font, caption_font, caption, red_from):
+        """文字盤は 3 倍の大きさで描いてから縮める (ふちがなめらかになる)。文字は縮めた後に描く"""
         st = self.style
         pad = 14
         c = self.r + pad
-        s = pygame.Surface((c * 2, c * 2), pygame.SRCALPHA)
-        # ベゼル (リング) と文字盤
-        aa_circle(s, st["bezel"], (c, c), self.r + pad - 1)
-        aa_circle(s, lerp_color(st["bezel"], (0, 0, 0), 0.5), (c, c), self.r + 9)
-        aa_circle(s, (14, 15, 19), (c, c), self.r + 5)
-        aa_circle(s, st["face"], (c, c), self.r)
-        if st["carbon"]:  # カーボン柄 (小さな市松模様)
-            g = 6
-            for yy in range(-self.r, self.r, g):
-                for xx in range(-self.r, self.r, g):
-                    if ((xx // g + yy // g) % 2 == 0
-                            and (xx + g / 2) ** 2 + (yy + g / 2) ** 2 < (self.r - 2) ** 2):
-                        pygame.draw.rect(s, lerp_color(st["face"], (60, 60, 64), 0.35),
-                                         (c + xx, c + yy, g, g))
-
-        if red_from is not None:  # レッドゾーン
-            arc_band(s, (210, 32, 32), c, c, self.r - 3, self.r - 16,
-                     self.angle(red_from), self.angle(self.max))
-
+        K = 3
+        big = pygame.Surface((c * 2 * K, c * 2 * K), pygame.SRCALPHA)
+        C, R = c * K, self.r * K
+        # 金属のベゼル: 上が明るく下が暗いリング (光が上から当たる)
+        bz = st["bezel"]
+        for i in range(pad * K, 0, -1):
+            rr = R + i
+            for seg in range(72):
+                a0 = seg * 5
+                light = 0.5 + 0.5 * math.cos(math.radians(a0 - 90 - 30))
+                col = lerp_color(lerp_color(bz, (0, 0, 0), 0.55), lerp_color(bz, (255, 255, 255), 0.45), light)
+                if i < 4 * K:
+                    col = lerp_color(col, (0, 0, 0), 0.5)   # 内側の影
+                pts = [polar(C, C, rr, a0), polar(C, C, rr, a0 + 5.5), polar(C, C, rr - 1.5, a0 + 5.5), polar(C, C, rr - 1.5, a0)]
+                pygame.draw.polygon(big, col, pts)
+        # 文字盤: 真ん中が少し明るいグラデーション
+        fc = st["face"]
+        for i in range(24, 0, -1):
+            pygame.draw.circle(big, lerp_color(fc, (255, 255, 255) if sum(fc) < 200 else (0, 0, 0), 0.06 * (1 - i / 24)),
+                               (C, C), int(R * i / 24))
+        if st["carbon"]:  # カーボン柄 (斜めの織り目)
+            g = 6 * K
+            for yy in range(-R, R, g):
+                for xx in range(-R, R, g):
+                    if (xx + g / 2) ** 2 + (yy + g / 2) ** 2 < (R - 2 * K) ** 2:
+                        sh = 0.30 if (xx // g + yy // g) % 2 == 0 else 0.12
+                        pygame.draw.rect(big, lerp_color(fc, (70, 70, 76), sh), (C + xx, C + yy, g, g // 2))
+                        pygame.draw.rect(big, lerp_color(fc, (70, 70, 76), 0.42 - sh), (C + xx, C + yy + g // 2, g, g // 2))
+        # 色の帯: 低い回転 (緑) → 高い回転 (赤)
+        if red_from is not None:
+            arc_band(big, (210, 32, 32), C, C, R - 3 * K, R - 16 * K, self.angle(red_from), self.angle(self.max))
         for i in range(int(round(self.max / minor)) + 1):
             v = i * minor
-            a = self.angle(v)
+            a_ = self.angle(v)
             is_major = (v % major) == 0
             red = red_from is not None and v >= red_from
             tick = (230, 40, 40) if red else st["tick"]
-            r1 = self.r - (24 if is_major else 13)
-            pygame.draw.line(s, tick, polar(c, c, self.r - 3, a), polar(c, c, r1, a),
-                             4 if is_major else 2)
-            if is_major:
-                tx, ty = polar(c, c, self.r - 24 - font.get_height() * 0.6, a)
-                blit_text(s, label_fn(v), font, (230, 40, 40) if red else st["numeral"],
-                          center=(tx, ty))
-
+            r1 = R - (24 if is_major else 13) * K
+            pygame.draw.line(big, tick, polar(C, C, R - 3 * K, a_), polar(C, C, r1, a_), (4 if is_major else 2) * K)
+        s = pygame.transform.smoothscale(big, (c * 2, c * 2))
+        # ガラスの映り込み (上の半月)
+        gl = pygame.Surface((c * 2, c * 2), pygame.SRCALPHA)
+        pygame.draw.ellipse(gl, (255, 255, 255, 11), (c - self.r * 0.85, c - self.r * 0.95, self.r * 1.7, self.r * 0.95))
+        mask = pygame.Surface((c * 2, c * 2), pygame.SRCALPHA)
+        pygame.draw.circle(mask, (255, 255, 255, 255), (c, c), self.r)
+        gl.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        for i in range(int(round(self.max / minor)) + 1):
+            v = i * minor
+            if (v % major) == 0:
+                red = red_from is not None and v >= red_from
+                tx, ty = polar(c, c, self.r - 24 - font.get_height() * 0.6, self.angle(v))
+                blit_text(s, label_fn(v), font, (230, 40, 40) if red else st["numeral"], center=(tx, ty))
         if caption:
             blit_text(s, caption, caption_font, st["caption"], center=(c, c - self.r * 0.36))
+        self.glass = gl
         return s
+
+    def draw_glass(self, surf):
+        g = getattr(self, "glass", None)
+        if g is not None:
+            surf.blit(g, g.get_rect(center=(self.cx, self.cy)))
 
     def draw_face(self, surf):
         surf.blit(self.face, self.face.get_rect(center=(self.cx, self.cy)))
@@ -11331,9 +11357,18 @@ class Gauge:
         tail = polar(cx, cy, -self.r * 0.16, a)
         s1 = polar(cx, cy, 5, a + 90)
         s2 = polar(cx, cy, 5, a - 90)
-        aa_polygon(surf, self.style["needle"], [tip, s1, tail, s2])
-        aa_circle(surf, (50, 52, 60), (cx, cy), self.r * 0.11)
-        aa_circle(surf, (20, 21, 26), (cx, cy), self.r * 0.07)
+        nc = self.style["needle"]
+        sh = [(x + 3, y + 4) for x, y in (tip, s1, tail, s2)]   # 針の影
+        pygame.draw.polygon(surf, (0, 0, 0), sh)
+        w1, w2 = polar(cx, cy, 9, a + 90), polar(cx, cy, 9, a - 90)   # 光のにじみ
+        glow = lerp_color(nc, (0, 0, 0), 0.55)
+        pygame.draw.polygon(surf, glow, [polar(cx, cy, self.r - 6, a), w1, polar(cx, cy, -self.r * 0.12, a), w2])
+        aa_polygon(surf, nc, [tip, s1, tail, s2])
+        aa_polygon(surf, lerp_color(nc, (255, 255, 255), 0.55), [tip, polar(cx, cy, 2, a + 90), polar(cx, cy, self.r * 0.3, a)])
+        aa_circle(surf, (70, 72, 82), (cx, cy), self.r * 0.12)
+        aa_circle(surf, (24, 25, 30), (cx, cy), self.r * 0.085)
+        aa_circle(surf, (120, 124, 136), (cx - self.r * 0.025, cy - self.r * 0.03), self.r * 0.03)
+        self.draw_glass(surf)
 
 
 class HUD:
@@ -12867,7 +12902,10 @@ class HUD:
             b.blit(pygame.transform.smoothscale(g, (w, h)), (0, 0))
             b.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
             pygame.draw.line(b, (255, 255, 255, 30), (radius, 1), (w - radius, 1))
-            pygame.draw.rect(b, (*LUX_GOLD_DIM, 120), b.get_rect(), 1, border_radius=radius)
+            pygame.draw.rect(b, (120, 130, 150, 70), b.get_rect(), 1, border_radius=radius)
+            # レース風のアクセント: 左上に赤い線、右下に細い水色の線
+            pygame.draw.line(b, (235, 40, 50, 230), (radius, 0), (min(w - radius, radius + 46), 0), 3)
+            pygame.draw.line(b, (90, 200, 255, 150), (max(radius, w - radius - 30), h - 1), (w - radius, h - 1), 2)
             self._boxes[key] = b
         return self._boxes[key]
 
