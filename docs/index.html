@@ -20,7 +20,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
-const VER = "2026-12-28f";   // 更新したら変える (古いデータがキャッシュから読まれないように)
+const VER = "2026-12-28g";   // 更新したら変える (古いデータがキャッシュから読まれないように)
 // ===== スマホ版 ドライビングシミュレーター (ニュルブルクリンク北コース × HONDA S2000) =====
 // PC 版 (car_simulator.py) のコースデータと S2000 のエンジン音をそのまま使い、描画と物理を軽量化して作り直したもの
 const cv = document.getElementById("c"), g = cv.getContext("2d");
@@ -310,8 +310,7 @@ function shift(d, byHand) {
     shiftClack(0.18, 3200);
   } else if (TRANS === "MT") {
     // MT: シーケンシャルと同じ「ガチッ」を、少し低く太く (シンクロでギアが入る「ゴクッ」)
-    playFx("mt_gate", 0.45, 0.8); shiftClack(0.5, 1300, 70);
-    if (d < 0) setTimeout(() => shiftClack(0.22, 1000, 60), 70);   // 下げはレバーが 2 段階で入る感じ
+    mtShiftSound(d);   // 「スコッ、ガコッ」
   }
   else playFx("at_shift", 0.5);
   if (d > 0 && car.boost > 0.5 && TRANS !== "DCT" && TRANS !== "SEQ") car.bov = true;
@@ -426,6 +425,26 @@ function shiftClack(vol, bright, low) {
   s.connect(hp); hp.connect(gn); gn.connect(audio.master); s.start(t, Math.random(), 0.06);
   const o = ctx.createOscillator(), og = ctx.createGain(); o.type = "sine"; o.frequency.setValueAtTime(low || 95, t); o.frequency.exponentialRampToValueAtTime((low || 95) * 0.47, t + 0.09);
   og.gain.setValueAtTime(vol * 0.9, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.11); o.connect(og); og.connect(audio.master); o.start(t); o.stop(t + 0.12);
+}
+// MT の「スコッ」(レバーがゲートを抜ける) と「ガコッ」(ギアが入る) を作る
+function knock(t0, vol, tones, nf, nq, ndec) {
+  const ctx = audio.ctx;
+  for (const [f, dec, a] of tones) {
+    const o = ctx.createOscillator(), og = ctx.createGain(); o.type = "sine"; o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * 0.85, t0 + dec * 3);
+    og.gain.setValueAtTime(0.0001, t0); og.gain.linearRampToValueAtTime(vol * a, t0 + 0.002); og.gain.exponentialRampToValueAtTime(0.0001, t0 + dec * 4);
+    o.connect(og); og.connect(audio.master); o.start(t0); o.stop(t0 + dec * 4 + 0.02);
+  }
+  const s = ctx.createBufferSource(); s.buffer = audio.nb; const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = nf; bp.Q.value = nq;
+  const ng = ctx.createGain(); ng.gain.setValueAtTime(vol * 0.9, t0); ng.gain.exponentialRampToValueAtTime(0.0001, t0 + ndec);
+  s.connect(bp); bp.connect(ng); ng.connect(audio.master); s.start(t0, Math.random(), ndec + 0.02);
+}
+function mtShiftSound(d) {
+  const ctx = audio.ctx; if (!ctx || muted || !audio.nb) return; const t = ctx.currentTime, r = 0.95 + Math.random() * 0.1;
+  // スコッ: 軽く乾いた、空気っぽい短い音
+  knock(t, 0.35, [[1150 * r, 0.006, 0.5], [2300 * r, 0.004, 0.25]], 2200 * r, 1.2, 0.03);
+  // ガコッ: 少し遅れて、低く中が空洞っぽい「ゴトッ」(ミッションケースに響く)
+  const t2 = t + (d > 0 ? 0.13 : 0.16);
+  knock(t2, 0.6, [[190 * r, 0.018, 1.0], [430 * r, 0.012, 0.6], [760 * r, 0.007, 0.3]], 650 * r, 1.4, 0.05);
 }
 // 点火カット: シフトアップの一瞬エンジン音が途切れて「バッ」
 function ignitionCut(sec) {
