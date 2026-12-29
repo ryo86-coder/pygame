@@ -13988,7 +13988,7 @@ class HUD:
             if self.formula:
                 surf.blit(self._box(980, 26, 8), (150, 4))
             blit_text(surf, "W/S: Pedals (Shift: fine, Q/E Z/C: limit)  <-/->: Steer  D/A: Shift/N/R  "
-                      "SPACE: Handbrake  X: Clutch  G/H: Guides  V: Display  N: 3D  B/F: Camera  TAB", self.font_small, (150, 154, 166), midleft=(160, 17))
+                      "SPACE: Handbrake  X: Clutch  G/H: Guides  V: Display  N: 3D  B/F: Camera  F11: Full screen", self.font_small, (150, 154, 166), midleft=(160, 17))
         if self.mode == "full":
             blit_text(surf, f"{self.fps:3.0f} FPS", self.font_small, (120, 124, 136), midright=(1130, 17))
         # 表示を切り替えたときのお知らせ
@@ -16776,11 +16776,15 @@ async def main():
                 ctypes.windll.user32.SetProcessDPIAware()
         except Exception:
             pass
+    os.environ.setdefault("SDL_HINT_RENDER_SCALE_QUALITY", "1")   # 拡大するときはなめらかに (ドットが目立たない)
+    os.environ.setdefault("SDL_RENDER_SCALE_QUALITY", "1")
     pygame.init()
     screen = None
+    # SCALED: 窓を最大化・フルスクリーン (F11) にすると、比率を保ったまま画面いっぱいに拡大する
+    disp_flags = 0 if MOBILE or os.environ.get("SDL_VIDEODRIVER") == "dummy" else (pygame.SCALED | pygame.RESIZABLE)
     for _try in range(40):      # ブラウザ版: 画面の準備ができるまで少し待つことがある
         try:
-            screen = pygame.display.set_mode((SCREEN_W, SCREEN_H))
+            screen = pygame.display.set_mode((SCREEN_W, SCREEN_H), disp_flags)
             break
         except pygame.error as e:
             print("[carsim] display not ready:", e, flush=True)
@@ -16952,6 +16956,12 @@ async def main():
                 elif event.type != pygame.KEYDOWN:
                     continue
                 k = event.key
+                if k == pygame.K_F11 or (k in (pygame.K_RETURN, pygame.K_KP_ENTER) and event.mod & pygame.KMOD_ALT):
+                    try:   # フルスクリーンの切り替え (F11 / Alt+Enter)
+                        pygame.display.toggle_fullscreen()
+                    except pygame.error:
+                        pass
+                    continue
                 if in_garage:
                     if k == pygame.K_TAB:
                         sound.play_ui("ui_tab")
