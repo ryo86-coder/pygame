@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-29";
+const VER = "2026-12-29b";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -98,27 +98,61 @@ const ROUTES = [
     nodes: [[1, 1], [2, 1], [2, 2], [3, 2], [3, 1], [3, 0], [2, 0], [1, 0], [1, 1], [1, 2], [0, 2], [0, 3], [1, 3], [2, 3], [2, 2], [2, 1], [1, 1]],
     stops: [["桜台駅前", "さくらだいえきまえ", 0, 0.5], ["中央商店街", "ちゅうおうしょうてんがい", 1, 0.52], ["市役所前", "しやくしょまえ", 2, 0.5], ["東町三丁目", "ひがしまちさんちょうめ", 3, 0.55], ["青葉病院", "あおばびょういん", 5, 0.55],
       ["北町", "きたまち", 6, 0.5], ["さくら公園", "さくらこうえん", 8, 0.5], ["桜台小学校", "さくらだいしょうがっこう", 10, 0.3], ["若葉団地", "わかばだんち", 12, 0.5], ["図書館前", "としょかんまえ", 14, 0.5], ["桜台駅南口", "さくらだいえきみなみぐち", 15, 0.5]] },
+  { key: "west", name: "桜02 けやき線", note: "停留所 7・約7分", dest: "若葉町", num: "桜02",
+    nodes: [[2, 1], [1, 1], [1, 0], [0, 0], [0, 1], [0, 2], [0, 3], [1, 3]],
+    stops: [["桜台駅南口", "さくらだいえきみなみぐち", 0, 0.5], ["さくら坂", "さくらざか", 1, 0.3], ["北町一丁目", "きたまちいっちょうめ", 2, 0.4], ["けやき通り", "けやきどおり", 3, 0.75], ["さくら公園西", "さくらこうえんにし", 4, 0.55], ["桜台小学校", "さくらだいしょうがっこう", 5, 0.3], ["若葉町", "わかばちょう", 6, 0.55]] },
+  { key: "hosp", name: "桜12 病院線", note: "停留所 7・約7分", dest: "市役所東", num: "桜12",
+    nodes: [[0, 2], [0, 1], [0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2]],
+    stops: [["さくら公園西", "さくらこうえんにし", 0, 0.45], ["けやき通り", "けやきどおり", 1, 0.25], ["北町一丁目", "きたまちいっちょうめ", 2, 0.6], ["北町", "きたまち", 3, 0.5], ["青葉病院", "あおばびょういん", 4, 0.45], ["東町一丁目", "ひがしまちいっちょうめ", 5, 0.75], ["市役所東", "しやくしょひがし", 6, 0.5]] },
+  { key: "east", name: "桜20 東西線", note: "停留所 7・約7分", dest: "若葉団地", num: "桜20",
+    nodes: [[0, 1], [1, 1], [2, 1], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3]],
+    stops: [["公園北口", "こうえんきたぐち", 0, 0.45], ["桜台駅前", "さくらだいえきまえ", 1, 0.5], ["駅東口", "えきひがしぐち", 2, 0.5], ["市役所東", "しやくしょひがし", 3, 0.5], ["南東町", "みなみひがしちょう", 4, 0.4], ["南町", "みなみちょう", 5, 0.55], ["若葉団地", "わかばだんち", 6, 0.5]] },
+  { key: "south", name: "桜31 団地線", note: "停留所 8・約9分", dest: "桜台駅南口", num: "桜31",
+    nodes: [[1, 1], [1, 2], [1, 3], [2, 3], [3, 3], [3, 2], [3, 1], [2, 1], [1, 1]],
+    stops: [["さくら公園", "さくらこうえん", 0, 0.5], ["団地北", "だんちきた", 1, 0.45], ["若葉団地", "わかばだんち", 2, 0.5], ["南町", "みなみちょう", 3, 0.45], ["南東町", "みなみひがしちょう", 4, 0.6], ["東町三丁目", "ひがしまちさんちょうめ", 5, 0.45], ["駅東口", "えきひがしぐち", 6, 0.5], ["桜台駅南口", "さくらだいえきみなみぐち", 7, 0.5]] },
 ];
 for (const r of ROUTES) r.stops = r.stops.map(([name, yomi, e, t]) => ({ name, yomi, e, t }));
+
+// フリーモードの停留所: すべての道の両側に 1 つずつ。名前は路線の停留所と同じ
+const FS = [];
+function buildFreeStops() {
+  const dn = {}, un = {}, extra = [["市場前", "いちばまえ"], ["神社前", "じんじゃまえ"], ["郵便局前", "ゆうびんきょくまえ"], ["中町", "なかまち"], ["西町", "にしまち"], ["緑が丘", "みどりがおか"], ["体育館前", "たいいくかんまえ"], ["東公園", "ひがしこうえん"]];
+  const K = (a, b) => a + ">" + b; for (const r of ROUTES) for (const st of r.stops) { const a = r.nodes[st.e], b = r.nodes[st.e + 1]; if (!dn[K(a, b)]) dn[K(a, b)] = st; if (!un[K(a, b)]) un[K(a, b)] = un[K(b, a)] = [st.name, st.yomi]; }
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (const [di, dj] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    const a = [i, j], b = [i + di, j + dj]; if (!nodeAt(...b)) continue; const k = K(a, b); if (!un[k]) un[k] = un[K(b, a)] = extra.shift() || ["中通り", "なかどおり"];
+    let t = 0.5; if (isCorner(...a)) t = 0.58; if (isCorner(...b)) t = 0.42; if (dj && Math.min(j, b[1]) === 0) t = dj > 0 ? 0.75 : 0.25;
+    const st = dn[k], q = buildPath([a, b], false, [{ e: 0, t: st ? st.t : t, name: "" }]).stops[0]; FS.push({ key: k, a, b, t: st ? st.t : t, name: st ? st.name : un[k][0], yomi: st ? st.yomi : un[k][1], x: q.x, z: q.z, d: q.d, l: q.l, th: q.th, wait: [], n: 0 });
+  }
+}
+// ---------- お金と記録 (このブラウザに保存) ----------
+let ST = { yen: 0, km: {}, pax: 0, trips: 0, up: {}, best: 0 };
+try { Object.assign(ST, JSON.parse(localStorage.getItem("bus_stat") || "{}")); } catch (e) {}
+const saveST = () => save("bus_stat", ST), yen = v => (Math.round(v) || 0).toLocaleString() + " 円", odo = () => Object.values(ST.km).reduce((a, b) => a + b, 0);
+const UPS = [["power", "パワーアップ", "加速が 1 段ごとに 12% 強く", 6000], ["susp", "やわらかサスペンション", "乗り心地が下がりにくい", 5000], ["door", "すばやい乗り降り", "乗り降りの時間が短く", 4000], ["ad", "広告ラッピング", "運賃収入が 1 段ごとに 10% 増える", 8000], ["seat", "座席の改良", "待っているお客さんが増える", 7000]];
+const up = k => ST.up[k] || 0, upCost = (k, c) => c * (up(k) + 1) * (up(k) + 1);
+const FUEL = { diesel: 150, dmt: 150, ev: 30, fc: 1650 };   // 1 L / 1 kWh / 1 kg の値段 (目安)
+function earn(v, why) { if (!run || run.demo) return; if (run.auto) v *= 0.5; v = Math.round(v / 10) * 10; run.fare += v; ST.yen += v; if (why) say(why + " +" + yen(v), "good"); }
 
 // ---------- 設定 ----------
 // 車両: ディーゼルは data.json の ERGA のトルクカーブ・ギア比、EV と燃料電池はモーターの力 (低速は一定の力、上は出力で頭打ち)
 const BUSES = {
-  diesel: { name: "ディーゼル", note: "7速AT", main: "#1c7d56", sub: "#8fc93a", empty: 7500, unit: "L", tank: 160, dec: 2 },
+  diesel: { name: "ディーゼル AT", note: "7速オートマ", main: "#1c7d56", sub: "#8fc93a", empty: 7500, unit: "L", tank: 160, dec: 2 },
+  dmt: { name: "ディーゼル MT", note: "6速マニュアル", main: "#b3342b", sub: "#f0b73a", empty: 7300, unit: "L", tank: 160, dec: 2, mt: [6.1, 3.7, 2.25, 1.45, 1, 0.76] },
   ev: { name: "EV", note: "電気・静か", main: "#1f63b5", sub: "#46c3e8", empty: 9000, kw: 250, f: 21000, ratio: 14, unit: "kWh", tank: 245, dec: 2, regen: 160 },
   fc: { name: "燃料電池", note: "水素", main: "#0f8f9c", sub: "#b9e3e6", empty: 9200, kw: 226, f: 19500, ratio: 12, unit: "kg", tank: 24, dec: 3, regen: 110 },
 };
 const OPTS = {
   bus: Object.keys(BUSES).map(k => [k, BUSES[k].name, BUSES[k].note]),
+  game: [["route", "路線モード", "時刻表どおりに走って採点"], ["free", "フリーモード", "好きな道を走って運賃を稼ぐ"]],
   route: ROUTES.map(r => [r.key, r.name, r.note]),
   mode: [["easy", "かんたん", "ハンドル自動"], ["norm", "標準", "全部自分で"]],
   tod: [["am", "朝"], ["noon", "昼"], ["pm", "夕方"], ["night", "夜"]],
   rain: [["0", "晴れ"], ["1", "雨"]], gfx: [["1", "きれい"], ["0", "軽い"]],
 };
-let cfg = { bus: "diesel", route: "short", mode: "norm", tod: "noon", rain: "0", gfx: "1" };
+let cfg = { game: "route", bus: "diesel", route: "short", mode: "norm", tod: "noon", rain: "0", gfx: "1" };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem("bus_cfg") || "{}")); } catch (e) {}
 for (const k in OPTS) if (!OPTS[k].some(o => o[0] === cfg[k])) cfg[k] = OPTS[k][0][0];
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 const bests = () => { try { return JSON.parse(localStorage.getItem("bus_best") || "{}"); } catch (e) { return {}; } };
 const TOD = {
   am: { t0: 7 * 3600 + 30 * 60, top: "#3f86cf", hor: "#f6e3c4", sun: 0xfff0d2, si: 2.8, hs: 0xcfe4ff, hg: 0x9b9282, hi: 1.7, dir: [0.75, 0.55, 0.35], pax: 1.35, cars: 1 },
@@ -181,7 +215,7 @@ class Geo {
     const m = new T3.Mesh(b, mat); m.castShadow = !!sh; m.receiveShadow = true; return m;
   }
 }
-const _cc = {}; const C = h => _cc[h] || (_cc[h] = new T3.Color(h));
+const isD = () => !BUSES[cfg.bus].kw; const _cc = {}; const C = h => _cc[h] || (_cc[h] = new T3.Color(h));
 const plain = new T3.MeshLambertMaterial({ vertexColors: true });
 const nightMats = [];    // 夜に光る材料 [材料, 夜の明るさ]
 const glow = (o, k) => { const m = new T3.MeshLambertMaterial(o); nightMats.push([m, k]); return m; };
@@ -396,17 +430,17 @@ let stopGrp = null, boxMesh = null;
 function buildStops(path) {
   if (stopGrp) { scene.remove(stopGrp); stopGrp.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map) { o.material.map.dispose(); o.material.dispose(); } }); }
   stopGrp = new T3.Group(); scene.add(stopGrp); const G = new Geo();
-  for (const s of path.stops) {
+  const tx = {}; for (const s of path.stops) {
     const P = (f, l) => [s.x + s.d[0] * f + s.l[0] * l, s.z + s.d[1] * f + s.l[1] * l], [x, z] = P(0.3, 0.7);
     G.box(x - 0.04, 0.1, z - 0.04, x + 0.04, 2.6, z + 0.04, C("#d8dadb")); G.box(x - 0.22, 0.14, z - 0.22, x + 0.22, 0.26, z + 0.22, C("#77797a"));
-    const t = canvasTex(256, 384, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = "#1f8a5a"; c.beginPath(); c.arc(128, 112, 108, 0, 7); c.fill(); c.fillStyle = "#fff"; c.beginPath(); c.arc(128, 112, 92, 0, 7); c.fill(); c.fillStyle = "#1f8a5a"; c.fillRect(20, 84, 216, 56); c.fillStyle = "#fff"; c.font = "bold 40px " + JP; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(s.name, 128, 113, 204); c.fillStyle = "#1f8a5a"; c.font = "bold 24px " + JP; c.fillText("桜台バス", 128, 60); c.fillStyle = "#f6f6f0"; c.fillRect(30, 232, 196, 146); c.fillStyle = "#555"; for (let k = 0; k < 9; k++) c.fillRect(42, 246 + k * 14, 60 + ((k * 37) % 100), 5); });
+    const t = tx[s.name] || (tx[s.name] = canvasTex(256, 384, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = "#1f8a5a"; c.beginPath(); c.arc(128, 112, 108, 0, 7); c.fill(); c.fillStyle = "#fff"; c.beginPath(); c.arc(128, 112, 92, 0, 7); c.fill(); c.fillStyle = "#1f8a5a"; c.fillRect(20, 84, 216, 56); c.fillStyle = "#fff"; c.font = "bold 40px " + JP; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(s.name, 128, 113, 204); c.fillStyle = "#1f8a5a"; c.font = "bold 24px " + JP; c.fillText("桜台バス", 128, 60); c.fillStyle = "#f6f6f0"; c.fillRect(30, 232, 196, 146); c.fillStyle = "#555"; for (let k = 0; k < 9; k++) c.fillRect(42, 246 + k * 14, 60 + ((k * 37) % 100), 5); }));
     const sg = new T3.Mesh(new T3.PlaneGeometry(0.9, 1.35), new T3.MeshLambertMaterial({ map: t, side: T3.DoubleSide, alphaTest: 0.4, emissive: 0x333333 })); sg.position.set(x, 2.15, z); sg.rotation.y = -s.th; stopGrp.add(sg);
     // 屋根とベンチ
     const a = P(-9.5, 2.6), b = P(-4.5, 2.7), c1 = P(-9.5, 1.1), mn = (p, q) => [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
     let r = mn(c1, b); G.box(r[0], 2.65, r[1], r[2], 2.78, r[3], C("#3f7d68")); r = mn(P(-9.4, 2.55), P(-4.6, 2.62)); G.box(r[0], 0.5, r[1], r[2], 2.3, r[3], C("#bcd3d6")); r = mn(P(-9, 2.05), P(-5, 2.45)); G.box(r[0], 0.5, r[1], r[2], 0.6, r[3], C("#a8764a"));
     for (const [f, l] of [[-9.4, 2.6], [-4.6, 2.6], [-9.4, 1.2], [-4.6, 1.2]]) { const p = P(f, l); G.box(p[0] - 0.04, 0.1, p[1] - 0.04, p[0] + 0.04, 2.7, p[1] + 0.04, C("#5a6a66")); }
     // 路面の「バス停」
-    const rp = P(-13.5, -1.65), rt = canvasTex(128, 256, (c) => { c.fillStyle = "#f2c230"; c.font = "bold 104px " + JP; c.textAlign = "center"; c.textBaseline = "middle"; c.save(); c.scale(1, 0.8); c.fillText("バ", 64, 52); c.fillText("ス", 64, 160); c.fillText("停", 64, 268); c.restore(); });
+    const rp = P(-13.5, -1.65), rt = tx._r || (tx._r = canvasTex(128, 256, (c) => { c.fillStyle = "#f2c230"; c.font = "bold 104px " + JP; c.textAlign = "center"; c.textBaseline = "middle"; c.save(); c.scale(1, 0.8); c.fillText("バ", 64, 52); c.fillText("ス", 64, 160); c.fillText("停", 64, 268); c.restore(); }));
     const rm = new T3.Mesh(new T3.PlaneGeometry(1.9, 5), new T3.MeshLambertMaterial({ map: rt, transparent: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 })); rm.position.set(rp[0], 0.014, rp[1]); rm.rotation.set(-Math.PI / 2, 0, -s.th, "YXZ"); rm.rotation.order = "YXZ"; rm.rotation.y = -s.th; rm.rotation.z = 0; rm.receiveShadow = true; stopGrp.add(rm);
   }
   stopGrp.add(G.mesh(plain, true));
@@ -432,7 +466,7 @@ function buildBus(kind) {
   for (const x of [-1, 1]) side(x, RE, FR, 2.42, 2.95, white);
   for (const x of [-1, 1]) for (const f of [RE, -1.3, 0.35, 1.9, 3.4, 4.75, 6.05, 7.22]) side(x, f, f + 0.12, 1.28, 2.42, blk);
   bx(G, RE, FR, -BW, BW, 2.95, 3.02, white); 
-  if (kind === "diesel") { bx(G, -1.6, 1.2, -0.8, 0.8, 3.02, 3.24, C("#dfe0dc")); bx(G, 3.4, 5, -0.7, 0.7, 3.02, 3.2, C("#dfe0dc")); }
+  if (!BT.kw) { bx(G, -1.6, 1.2, -0.8, 0.8, 3.02, 3.24, C("#dfe0dc")); bx(G, 3.4, 5, -0.7, 0.7, 3.02, 3.2, C("#dfe0dc")); }
   else if (kind === "ev") { bx(G, -2.4, 0.6, -1.05, 1.05, 3.02, 3.32, C("#e6e8e6")); bx(G, 1.2, 5.6, -1.05, 1.05, 3.02, 3.32, C("#e6e8e6")); bx(G, -2.4, 5.6, -1.06, 1.06, 3.06, 3.12, green); }   // 屋根の電池
   else { bx(G, -2.6, 6.4, -1.15, 1.15, 3.02, 3.46, white); bx(G, -2.6, 6.4, -1.16, 1.16, 3.1, 3.18, green); bx(G, 6.4, 6.9, -1.1, 1.1, 3.02, 3.26, white); }   // 屋根の水素タンク
 
@@ -563,6 +597,9 @@ function stepCars(dt) {
     const b = blocked(c.p, c.s, 3.2, 26, 0.75, c); if (b !== null) con(b - 3.8);
     if (need > 1.6 || (c.brk && need > 0.9)) { c.brk = true; c.v = Math.max(0, c.v - Math.min(Math.max(need, 1), 8) * dt); } else { c.brk = c.v < 0.2 && need > 0; if (c.v < vm && need < 1) c.v = Math.min(vm, c.v + 1.7 * dt); }
     if (b !== null && b < 4.4) c.v = 0;
+    // バスとお互いに譲り合って動けなくなったら、その車を遠くへ移す
+    c.jam = b !== null && c.v < 0.1 && bus.v < 0.1 && !run.open && Math.hypot(c.x - bus.x, c.z - bus.z) < 16 && !(sg && sd < 6) ? (c.jam || 0) + dt : 0;
+    if (c.jam > 20) for (let q = 0; q < 40; q++) { const s2 = Math.random() * c.p.len, [x, z] = c.p.pts[pathAt(c.p, s2)]; if (Math.hypot(x - bus.x, z - bus.z) > 150 && !cars.some(o => o !== c && Math.hypot(o.x - x, o.z - z) < 14)) { c.s = s2; c.jam = 0; break; } }
     c.s = (c.s + c.v * dt) % c.p.len; const f = c.s / STEP, k = Math.floor(f) % c.p.pts.length, n = (k + 1) % c.p.pts.length, t = f - Math.floor(f), a = c.p.pts[k], q = c.p.pts[n];
     c.x = lerp(a[0], q[0], t); c.z = lerp(a[1], q[1], t); let da = c.p.th[n] - c.p.th[k]; da = Math.atan2(Math.sin(da), Math.cos(da)); c.th = c.p.th[k] + da * t;
   }
@@ -582,16 +619,17 @@ const say = (text, kind) => { if (run && run.demo) return; toasts.push({ text, k
 const hms = (t, sec) => { t = Math.floor(t); const p = v => String(v).padStart(2, "0"); return Math.floor(t / 3600) + ":" + p(Math.floor(t / 60) % 60) + (sec ? ":" + p(t % 60) : ""); };
 const clock = () => TOD[cfg.tod].t0 + run.t;
 function startRun(demo) {
+  for (const f of FS) { f.wait = []; f.n = 0; f.ann = false; } if (!demo && cfg.game === "free") return startFree();
   const key = demo ? "loop" : cfg.route, route = ROUTES.find(r => r.key === key), path = buildPath(route.nodes, false, route.stops);
   buildStops(path); buildBus(cfg.bus); drawLed(route); people.length = 0; walkers = []; toasts = []; simT = Math.random() * CYC; run = null;
-  run = { demo, route, path, t: 0, idx: 0, open: false, auto: demo, comfort: 100, safe: 100, fare: 0, carried: 0, dist: 0, used: 0, regen: 0, log: [], cd: {}, res: [], onb: [], out: [], bT: 0, aT: 0, req: false, sig: {}, over: false, left: 0 };
+  run = Object.assign(NEWRUN(), { demo, route, path, auto: demo });
   const tx = TOD[cfg.tod], n = path.stops.length; let t = 24;
   path.stops.forEach((s, i) => {
     s.tgt = s.s - DF;
     if (i) { const a = path.stops[i - 1], ns = path.sigs.filter(q => q.s > a.s && q.s < s.s).length; t += (s.s - a.s) / 7.0 + ns * 13 + 21; }
     s.sched = tx.t0 + Math.round(t / 5) * 5; s.wait = [];
-    let w = i === n - 1 ? 0 : Math.round((i ? Math.random() * 5.2 - 0.9 : 4 + Math.random() * 4) * tx.pax); w = Math.max(0, w);
-    for (let q = 0; q < w; q++) { const f = -0.7 - (q % 9) * 0.75, l = 1.15 + Math.floor(q / 9) * 0.7, old = Math.random() < 0.22; s.wait.push(person({ x: s.x + s.d[0] * f + s.l[0] * l, z: s.z + s.d[1] * f + s.l[1] * l, th: s.th + Math.PI / 2 + (Math.random() - 0.5), old, sp: old ? 0.65 : 1.2 + Math.random() * 0.4 })); if (old) s.wait[q].c[2] = C("#c9c7c2"); }
+    let w = i === n - 1 ? 0 : Math.round((i ? Math.random() * 5.2 - 0.9 : 4 + Math.random() * 4) * (demo ? 1 : paxK())); w = Math.max(0, w);
+    for (let q = 0; q < w; q++) s.wait.push(waiter(s, q));
   });
   // 散歩している人
   for (let q = 0; q < 24; q++) { const e = path.pts[Math.floor(Math.random() * path.pts.length)], i = path.pts.indexOf(e), th = path.th[i], x = e[0] - Math.cos(th) * 4.4, z = e[1] - Math.sin(th) * 4.4; if (sdOK(x, z)) person({ x, z, stroll: i, dirn: Math.random() < 0.5 ? 1 : -1 }); }
@@ -600,6 +638,54 @@ function startRun(demo) {
   spawnCars(tx.cars, [bus.x, bus.z]); applyLook();
   if (!demo) { view = 0; setDoor(true); announce(`ご乗車ありがとうございます。このバスは、${route.dest}、行きです。`); say("ドアが閉まったら発車できます。発車は " + hms(s0.sched, true), ""); }
 }
+const NEWRUN = () => ({ t: 0, idx: 0, open: false, auto: false, comfort: 100, safe: 100, fare: 0, carried: 0, dist: 0, used: 0, regen: 0, log: [], cd: {}, res: [], onb: [], out: [], bT: 0, aT: 0, req: false, sig: {}, over: false, left: 0, combo: 0, fine: 0 });
+// ----- フリーモード: 先の道筋を、ウインカーで選びながら継ぎ足していく -----
+const paxK = () => TOD[cfg.tod].pax * (1 + 0.2 * up("seat"));
+function startFree() {
+  buildStops({ stops: FS }); buildBus(cfg.bus); drawLed({ num: "自由", dest: "フリー営業" }); people.length = 0; walkers = []; toasts = []; simT = Math.random() * CYC;
+  run = Object.assign(NEWRUN(), { free: true, route: { name: "フリーモード" }, a: [1, 1], b: [2, 1], c: null });
+  for (const f of FS) f.n = Math.round(Math.random() * 3.4 * paxK()); const f0 = FS.find(f => f.key === "1,1>2,1"); f0.n = Math.max(f0.n, 4);
+  run.path = freePath(); const st = run.path.stops.find(q => q.fs === f0); run.s = st.tgt; bus.kn = 0; wheel.angle = 0; placeBus(run.s); freeStops(); run.idx = run.path.stops.indexOf(st);
+  spawnCars(TOD[cfg.tod].cars, [bus.x, bus.z]); applyLook(); view = 0; setDoor(true); announce("フリー営業を始めます。"); say("地図を押すと、行き先と待っている人が見える", ""); say("ウインカーで、次の交差点の曲がる向きを決める", "");
+}
+const straight = (a, b) => [2 * b[0] - a[0], 2 * b[1] - a[1]], turnTo = (a, b, k) => { const dx = b[0] - a[0], dz = b[1] - a[1]; return k < 0 ? [b[0] + dz, b[1] - dx] : [b[0] - dz, b[1] + dx]; };
+const exits = (a, b) => [straight(a, b), turnTo(a, b, -1), turnTo(a, b, 1)].filter(q => nodeAt(...q));
+function freePath() {
+  const nodes = [run.a, run.b]; if (!run.c) { const e = exits(run.a, run.b); run.c = run.auto ? e[Math.floor(Math.random() * e.length)] : e[0]; } nodes.push(run.c);
+  while (nodes.length < 6) nodes.push(exits(nodes[nodes.length - 2], nodes[nodes.length - 1])[0]);
+  const list = []; for (let e = 0; e < 5; e++) { const f = FS.find(q => q.key === nodes[e] + ">" + nodes[e + 1]); list.push({ e, t: f.t, name: f.name, yomi: f.yomi, f }); }
+  const p = buildPath(nodes, false, list); p.stops.forEach((q, i) => { q.fs = list[i].f; q.tgt = q.s - DF; q.wait = q.fs.wait; }); p.stops.sort((x, y) => x.s - y.s); return p;
+}
+function freeStops() {   // これから通る停留所にだけ、待っている人を立たせる
+  const on = run.path.stops.map(q => q.fs);
+  for (const f of FS) if (f.wait.length && !on.includes(f)) { f.n = f.wait.length; f.wait.forEach(rem); f.wait.length = 0; f.ann = false; }
+  for (const f of on) for (; f.n > 0; f.n--) if (f.wait.length < 9) f.wait.push(waiter(f, f.wait.length));
+}
+function rebuild() {
+  const cur = run.path.stops[run.idx], fs = cur && cur.fs, at = run.at === run.idx, old = cur && cur.r; run.path = freePath(); let bd = 1e9;
+  run.path.pts.forEach(([x, z], k) => { const d = (x - bus.x) ** 2 + (z - bus.z) ** 2 + (Math.cos(run.path.th[k] - bus.th) < 0 ? 400 : 0); if (d < bd) { bd = d; run.s = k * STEP; } }); freeStops();
+  let i = run.path.stops.findIndex(q => q.fs === fs); if (i < 0 || !(at || run.path.stops[i].tgt > run.s - 13)) { i = run.path.stops.findIndex(q => q.tgt > run.s - 4); run.at = -1; run.req = false; run.done = false; } else { run.at = at ? i : -1; run.path.stops[i].r = old; } run.idx = i;
+}
+function choose(k) {   // ウインカーを押した: 次の交差点の行き先を変える
+  if (!run.free) return; const [sg, d] = nextSig(run.path, run.s + FR); if (!sg || sg.i !== run.b[0] || sg.j !== run.b[1] || d < 6) return;
+  const q = k ? turnTo(run.a, run.b, k) : exits(run.a, run.b)[0]; if (!nodeAt(...q)) return say(k < 0 ? "この先、左へは曲がれない" : "この先、右へは曲がれない", ""); if (String(q) !== String(run.c)) { run.c = q; rebuild(); }
+}
+function stepFree(dt) {
+  // 交差点を抜けたら道筋を 1 つ進める
+  const [bi, bj] = run.b, c = run.c, d = [Math.sign(c[0] - bi), Math.sign(c[1] - bj)], f = (bus.x - X[bi]) * d[0] + (bus.z - Z[bj]) * d[1], al = Math.sin(bus.th) * d[0] - Math.cos(bus.th) * d[1];
+  if (!run.open && al > 0.8 && f > (isCorner(bi, bj) ? 64 : 24) && run.offR < 5) { run.a = run.b; run.b = c; run.c = null; rebuild(); }
+  // 道筋と違う方へ走ったら、いまいる道から作り直す
+  run.chk = (run.chk || 0) - dt; if (run.chk <= 0 && !run.open) { run.chk = 0.4; const k = pathAt(run.path, run.s); if (run.offR > 5 || Math.cos(run.path.th[k] - bus.th) < -0.3) { const e = whereAmI(); if (e && e[0] + ">" + e[1] !== run.a + ">" + run.b) { const turned = String(e[0]) === String(run.b) && String(e[1]) !== String(straight(run.a, run.b)); if (turned && ding("nosig", 5)) lose("safe", 4, "合図 (ウインカー) を忘れた", 2); run.a = e[0]; run.b = e[1]; run.c = null; bus.ind = 0; rebuild(); } } }
+  // 時間がたつと、あちこちの停留所に人が増える
+  run.gT = (run.gT || 0) - dt; if (run.gT <= 0) { run.gT = 7 / paxK(); const q = FS[Math.floor(Math.random() * FS.length)], on = run.path.stops.find(p => p.fs === q); if (on) { if (Math.hypot(q.x - bus.x, q.z - bus.z) > 60 && q.wait.length < 9) q.wait.push(waiter(q, q.wait.length)); } else if (q.n < 9) q.n++; }
+}
+function whereAmI() {
+  const [x, z] = local(2.6, 0), s = Math.sin(bus.th), c = -Math.cos(bus.th);
+  if (Math.abs(c) > 0.85) for (let i = 0; i < 4; i++) if (Math.abs(x - X[i]) < HW + 1) for (let j = 0; j < 3; j++) if (z > Z[j] + 14 && z < Z[j + 1] - 14) return c > 0 ? [[i, j], [i, j + 1]] : [[i, j + 1], [i, j]];
+  if (Math.abs(s) > 0.85) for (let j = 0; j < 4; j++) if (Math.abs(z - Z[j]) < HW + 1) for (let i = 0; i < 3; i++) if (x > X[i] + 14 && x < X[i + 1] - 14) return s > 0 ? [[i, j], [i + 1, j]] : [[i + 1, j], [i, j]];
+  return null;
+}
+function waiter(s, q) { const f = -0.7 - (q % 9) * 0.75, l = 1.15 + Math.floor(q / 9) * 0.7, old = Math.random() < 0.22, p = person({ x: s.x + s.d[0] * f + s.l[0] * l, z: s.z + s.d[1] * f + s.l[1] * l, th: s.th + Math.PI / 2 + (Math.random() - 0.5), old, sp: old ? 0.65 : 1.2 + Math.random() * 0.4 }); if (old) p.c[2] = C("#c9c7c2"); return p; }
 const sdOK = (x, z) => { const d = roadDist(x, z); return d < -0.8 && d > -3.2; };
 function placeBus(s) {
   const p = run.path, k = pathAt(p, s), q = pathAt(p, s + BL), a = p.pts[k], b = p.pts[q];
@@ -607,12 +693,14 @@ function placeBus(s) {
 }
 const mass = () => BT.empty + (run ? run.onb.length : 0) * MPAX;
 const ding = (k, sec) => { if ((run.cd[k] || 0) > run.t) return false; run.cd[k] = run.t + sec; return true; };
-function lose(kind, pts, text, sec) { if (run.over || !ding(text, sec || 4)) return; run[kind] = Math.max(0, run[kind] - pts); if (!run.demo) { say(text, "bad"); run.log.push(text); } }
+function lose(kind, pts, text, sec) { if (run.over || !ding(text, sec || 4)) return; run[kind] = Math.max(0, run[kind] - pts); run.bad = true; if (!run.demo) { let m = ""; if (run.free && kind === "safe") { const v = pts * 50; run.fine += v; ST.yen = Math.max(0, ST.yen - v); m = " −" + yen(v); } say(text + m, "bad"); run.log.push(text); } }
 
 // ----- 乗り降り -----
 function freeSeat() { for (let i = 0; i < SEATS.length; i++) if (!run.onb.some(p => p.seat === i) && Math.random() < 0.5) return i; return SEATS.findIndex((_, i) => !run.onb.some(p => p.seat === i)); }
 function seatIn(p, now) {   // 乗ったお客さんの席を決める。席がなければ立つ
-  const n = run.path.stops.length; p.inBus = true; p.th = 0; p.dest = Math.min(n - 1, run.idx + 1 + Math.floor(Math.random() * Math.min(5, n - run.idx - 1))); p.seat = freeSeat(); run.onb.push(p);
+  const n = run.path.stops.length; p.inBus = true; p.th = 0; p.dest = Math.min(n - 1, run.idx + 1 + Math.floor(Math.random() * Math.min(5, n - run.idx - 1))); p.seat = freeSeat(); p.x0 = bus.x; p.z0 = bus.z; p.t0 = run.t;
+  if (run.free) { const here = run.path.stops[run.idx].fs, c = FS.filter(q => q.name !== here.name && Math.hypot(q.x - here.x, q.z - here.z) > 200); let q = c[Math.floor(Math.random() * c.length)]; const mate = run.onb[Math.floor(Math.random() * run.onb.length)]; if (mate && mate.to !== here.name && Math.random() < 0.5) p.to = mate.to; else { if (Math.random() < 0.75) { const ah = run.path.stops.slice(run.idx + 1).map(k => k.fs).filter(k => k.name !== here.name); if (ah.length) q = ah[Math.floor(Math.random() * ah.length)]; } p.to = q.name; } }
+  run.onb.push(p);
   let f, x, y;
   if (p.seat >= 0) { [f, x, y] = SEATS[p.seat]; y -= 0.46; } else { const k = run.onb.filter(q => q.seat < 0).length; f = 2.0 + (k * 0.62) % 3.6; x = [-0.28, 0.22, -0.6][k % 3]; y = 0.38; }
   p.goal = { f, x, y }; p.wp = [[2.7, -0.25, 0.38], [f, x < 0 ? -0.12 : 0.12, y], [f, x, y]];
@@ -625,40 +713,46 @@ function stepInside(dt) {
 }
 const y0 = (p, y) => { p.y = y; };
 const local = (f, x) => { const s = Math.sin(bus.th), c = Math.cos(bus.th); return [bus.x + s * f + c * x, bus.z - c * f + s * x]; };
+const CAP = 60;
+const offHere = p => run.free ? p.to === (run.path.stops[run.idx] || {}).name || p.give : p.dest <= run.idx;
+const isLast = () => !run.free && run.idx === run.path.stops.length - 1;
+const fareOf = p => (210 + 30 * Math.floor(Math.hypot(bus.x - p.x0, bus.z - p.z0) / 100)) * (1 + 0.1 * up("ad")) * (run.free && p.to !== run.path.stops[run.idx].name ? 0.5 : 1);   // 乗った距離で決まる (対距離制)。8 分たっても着かない人は次で降りて半額
 function stepStops(dt) {
   const st = run.path.stops[run.idx]; if (!st) return;
   if (run.open && bus.door > 0.9 && run.at === run.idx) {
     // 降りる人: 前ドアから (運賃を払う)
-    const q = run.onb.filter(p => p.dest <= run.idx && !p.exit), k = 1 - 0.3 * bus.kn;
+    const q = run.onb.filter(p => offHere(p) && !p.exit), k = (1 - 0.3 * bus.kn) * (1 - 0.15 * up("door"));
     run.aT -= dt; if (q.length && run.aT <= 0) { const p = q.sort((a, b) => b.z * -1 - a.z * -1)[0]; p.exit = true; p.sit = false; const y = p.y > 0.55 ? 0.6 : 0.38; p.y = y; p.wp = [[-p.z, 0, y], [5.9, 0, 0.38], [DF, -0.35, 0.38]]; run.aT = (p.old ? 2.2 : 1.1) * k; }
-    for (const p of run.onb.slice()) if (p.exit && !p.wp.length) { run.onb.splice(run.onb.indexOf(p), 1); run.carried++; run.fare += 230; blip(); const [x, z] = local(DF, -1.15); Object.assign(p, { inBus: false, x, z, y: 0.15, seat: -1, exit: false, away: 1 }); const [ax, az] = local(DF + 0.6, -2.4), o = 9 + Math.random() * 14, dn = Math.random() < 0.6 ? 1 : -1; p.route = [[ax, az], [ax + st.d[0] * o * dn, az + st.d[1] * o * dn]]; }
+    for (const p of run.onb.slice()) if (p.exit && !p.wp.length) { run.onb.splice(run.onb.indexOf(p), 1); run.carried++; earn(fareOf(p)); if (!run.demo) ST.pax++; blip(); const [x, z] = local(DF, -1.15); Object.assign(p, { inBus: false, x, z, y: 0.15, seat: -1, exit: false, away: 1 }); const [ax, az] = local(DF + 0.6, -2.4), o = 9 + Math.random() * 14, dn = Math.random() < 0.6 ? 1 : -1; p.route = [[ax, az], [ax + st.d[0] * o * dn, az + st.d[1] * o * dn]]; }
     // 乗る人: 中ドアから
-    run.bT -= dt; if (st.wait.length && run.bT <= 0 && run.onb.length < 70) { const [x, z] = local(2.7, -1.75), p = st.wait[0]; if (!p.go) p.go = 1; const [dx, dz] = local(2.7, -1.2); if (p.go === 1) { if (walkTo(p, x, z, dt * 1.5)) p.go = 2; } else if (walkTo(p, dx, dz, dt)) { st.wait.shift(); seatIn(p); blip(); run.bT = (p.old ? 1.4 : 0.35) * k; } }
-    const done = !st.wait.length && !run.onb.some(p => p.dest <= run.idx);
-    if (done && !run.done) { run.done = true; if (run.idx === run.path.stops.length - 1) { if (!run.over) finish(); } else say(clock() < st.sched - 2 ? "乗り降り完了。" + hms(st.sched, true) + " まで待つ" : "乗り降り完了。ドアを閉めて発車", "good"); }
+    run.bT -= dt; if (st.wait.length && run.bT <= 0 && run.onb.length < CAP) { const [x, z] = local(2.7, -1.75), p = st.wait[0]; if (!p.go) p.go = 1; const [dx, dz] = local(2.7, -1.2); if (p.go === 1) { if (walkTo(p, x, z, dt * 1.5)) p.go = 2; } else if (walkTo(p, dx, dz, dt)) { st.wait.shift(); seatIn(p); blip(); run.bT = (p.old ? 1.4 : 0.35) * k; } }
+    const full = run.onb.length >= CAP; if (full && st.wait.length && ding("full", 20)) say("満員です", ""); const done = (!st.wait.length || (full && !(st.wait[0].go))) && !run.onb.some(offHere);
+    if (done && !run.done) { run.done = true; if (isLast()) { if (!run.over) finish(); } else if (run.free) say("乗り降り完了。ドアを閉めて発車", "good"); else say(clock() < st.sched - 2 ? "乗り降り完了。" + hms(st.sched, true) + " まで待つ" : "乗り降り完了。ドアを閉めて発車", "good"); }
   }
   // 発車したとき
-  const last = run.idx === run.path.stops.length - 1;
+  const last = isLast();
   if (run.at === run.idx && run.s > st.tgt + 4 && !last) {
+    if (run.free) { if (run.onb.some(p => offHere(p))) lose("safe", 4, "降りるお客さんを乗せたまま発車", 1); return nextStop(); }
     const late = clock() - st.sched; let ts = late < -5 ? 0 : late <= 60 ? 30 : Math.max(0, 30 * (1 - (late - 60) / 180));
     if (late < -5) { say("早発: 時刻より早く発車した", "bad"); run.log.push(st.name + "を早発"); }
     st.r.time = ts; st.r.late = late; run.res.push(st.r);
     if (st.wait.length) { lose("safe", 8, "乗るお客さんを置いてきた", 1); st.wait = []; } for (const p of run.onb) if (p.dest <= run.idx) { p.dest = run.idx + 1; if (!run.cd.left) lose("safe", 8, "降りるお客さんを乗せたまま発車", 1); }
     nextStop();
   } else if (run.at !== run.idx && run.s > st.tgt + 13 && !last) {
+    if (run.free) { if (run.onb.some(offHere)) { run.combo = 0; lose("safe", 4, st.name + "で降りる人がいたのに通過", 1); } return nextStop(); }
     const need = st.wait.length || run.onb.some(p => p.dest === run.idx);
     if (need) { lose("safe", 6, st.name + "を通過してしまった", 1); run.res.push({ name: st.name, pos: 0, time: 0, miss: true }); for (const p of run.onb) if (p.dest === run.idx) p.dest++; st.wait = []; } else say(st.name + "は乗り降りなし。通過", "");
     nextStop();
   }
   // 車内放送と降車ボタン
-  const s1 = run.path.stops[run.idx], prev = run.path.stops[run.idx - 1];
-  if (prev && run.at !== run.idx) {
+  const s1 = run.path.stops[run.idx], prev = run.path.stops[run.idx - 1] || (run.free ? { tgt: s1 ? s1.tgt - 260 : 0 } : null);
+  if (s1 && prev && run.at !== run.idx) {
     const d = s1.tgt - run.s, tot = s1.tgt - prev.tgt;
-    if (!s1.ann && run.s > prev.tgt + 25) { s1.ann = true; announce((last || run.idx === run.path.stops.length - 1 ? "次は、終点、" : "次は、") + s1.yomi + "。" + s1.yomi + "です。"); }
-    if (s1.ann && !run.req && d < tot * 0.6 && (run.onb.some(p => p.dest === run.idx) || run.idx === run.path.stops.length - 1)) { run.req = true; bell(); if (!run.demo) setTimeout(() => announce("次、止まります。"), 900); }
+    const A = s1.fs || s1; if (!A.ann && run.s > prev.tgt + 25) { A.ann = true; announce((isLast() ? "次は、終点、" : "次は、") + s1.yomi + "。" + s1.yomi + "です。"); }
+    if (A.ann && !run.req && d < tot * 0.6 && (run.onb.some(offHere) || isLast())) { run.req = true; bell(); if (!run.demo) setTimeout(() => announce("次、止まります。"), 900); }
   }
 }
-function nextStop() { run.idx++; run.req = false; run.done = false; }
+function nextStop() { const q = run.path.stops[run.idx]; if (q && q.fs) q.fs.ann = false; run.idx++; if (run.free) run.at = -1; run.req = false; run.done = false; }
 function setDoor(o) {
   if (!run || run.over) return;
   if (o) {
@@ -670,11 +764,22 @@ function setDoor(o) {
       if (gap > 2.2) return say("歩道から離れすぎ", "bad");
       const pos = clamp(50 * (1 - (Math.abs(off) - 0.7) / 5.3), 0, 50), g2 = clamp(20 * (1 - (Math.max(gap, 0) - 0.6) / 1.1), 0, 20);
       st.r = { name: st.name, pos: pos + g2, off, gap, time: 30, late: clock() - st.sched }; run.at = run.idx;
-      if (run.idx === run.path.stops.length - 1) { st.r.time = st.r.late <= 60 ? 30 : Math.max(0, 30 * (1 - (st.r.late - 60) / 180)); run.res.push(st.r); }
+      if (isLast()) { st.r.time = st.r.late <= 60 ? 30 : Math.max(0, 30 * (1 - (st.r.late - 60) / 180)); run.res.push(st.r); }
+      if (run.t > 1) { const good = Math.abs(off) <= 1 && gap < 0.8 && !run.bad; run.combo = good ? run.combo + 1 : 0; run.bad = false; if (good) { run.comfort = Math.min(100, run.comfort + (run.free ? 4 : 0)); earn(100 * Math.min(run.combo, 10), run.combo > 1 ? `ていねい運転 ${run.combo} 連続` : "ていねい運転"); } }
       if (run.t > 1) say(Math.abs(off) <= 0.7 && gap < 0.7 ? `ぴったり停車 (${Math.abs(off).toFixed(1)} m)` : `停車位置 ${off > 0 ? "+" : "−"}${Math.abs(off).toFixed(1)} m、歩道まで ${Math.max(gap, 0).toFixed(1)} m`, Math.abs(off) < 2 ? "good" : "");
     }
+    if (run.free) for (const p of run.onb) if (run.t - p.t0 > 480) p.give = true;
     run.open = true; run.bT = 0.3; run.aT = 0.2; if (cfg.mode === "easy" || run.auto) bus.knOn = true; airFx(0.5); doorFx(true);
   } else { if (run.open) { run.open = false; bus.knOn = false; airFx(0.35); doorFx(false); } }
+}
+function settle() {   // 燃料代と走行距離を記録する
+  if (!run || run.demo) return; const km = run.dist / 1000 - (run.kmS || 0), fu = run.used * FUEL[cfg.bus] - (run.fuS || 0); run.kmS = run.dist / 1000; run.fuS = run.used * FUEL[cfg.bus]; ST.km[cfg.bus] = (ST.km[cfg.bus] || 0) + km; ST.yen = Math.max(0, ST.yen - fu); saveST();
+}
+function freeEnd() {
+  settle(); ST.trips++; const cost = run.used * FUEL[cfg.bus], pr = run.fare - cost - run.fine, nb = pr > ST.best; if (nb) ST.best = Math.round(pr); saveST(); run.over = true;
+  $("rk").textContent = "￥"; $("rt").textContent = "利益 " + yen(pr) + (nb ? "  自己ベスト" : ""); $("rs").textContent = `フリーモード・${BT.name}　輸送 ${run.carried} 人　営業 ${Math.floor(run.t / 60)} 分　走行 ${(run.dist / 1000).toFixed(1)} km`;
+  const mx = Math.max(run.fare, cost, run.fine, 1); $("rb").innerHTML = [["売上", run.fare], ["燃料代", cost], ["罰金", run.fine]].map(([n, v]) => `<div class="bar"><span>${n}</span><i style="--w:${v / mx * 100}%"></i><span>${yen(v)}</span></div>`).join("");
+  $("rl").textContent = `所持金 ${yen(ST.yen)}　総走行距離 ${odo().toFixed(1)} km`; setState("res");
 }
 function finish() {
   run.over = true; if (run.demo) { setTimeout(() => state === "menu" && startRun(true), 1500); return; }
@@ -683,10 +788,11 @@ function finish() {
     const r = run.res, S = r.length ? r.reduce((a, q) => a + q.pos / 70 * 100, 0) / r.length : 0, Ti = r.length ? r.reduce((a, q) => a + q.time / 30 * 100, 0) / r.length : 0, tot = Math.round(S * 0.25 + Ti * 0.2 + run.comfort * 0.3 + run.safe * 0.25);
     const rk = tot >= 92 ? "S" : tot >= 80 ? "A" : tot >= 65 ? "B" : "C", b = bests(), k = cfg.route + "_" + cfg.mode, nb = !run.usedAuto && !(b[k] >= tot); if (nb) { b[k] = tot; save("bus_best", b); }
     $("rk").textContent = rk; $("rt").textContent = tot + " 点" + (nb ? "  自己ベスト" : ""); const km = run.dist / 1000, bt = BT, eff = cfg.bus === "ev" ? `${(km / Math.max(run.used, 0.01)).toFixed(2)} km/kWh` : cfg.bus === "fc" ? `${(km / Math.max(run.used, 0.001)).toFixed(1)} km/kg` : `${(km / Math.max(run.used, 0.01)).toFixed(2)} km/L`;
-    $("rs").textContent = `${run.route.name}・${bt.name}　輸送 ${run.carried} 人　運賃 ${run.fare.toLocaleString()} 円` + (run.usedAuto ? "　(自動運転あり)" : "");
+    $("rs").textContent = `${run.route.name}・${bt.name}　輸送 ${run.carried} 人` + (run.usedAuto ? "　(自動運転あり)" : "");
     $("rb").innerHTML = [["停車位置", S], ["定時運行", Ti], ["乗り心地", run.comfort], ["安全運転", run.safe]].map(([n, v]) => `<div class="bar"><span>${n}</span><i style="--w:${Math.round(v)}%"></i><span>${Math.round(v)}</span></div>`).join("");
     const cnt = {}; run.log.forEach(l => cnt[l] = (cnt[l] || 0) + 1);
-    $("rl").textContent = `走行 ${km.toFixed(1)} km、${eff}` + (run.regen > 0.01 ? `、回生 ${run.regen.toFixed(2)} kWh` : "") + "。" + (Object.keys(cnt).length ? "減点: " + Object.entries(cnt).map(([a, n]) => a + (n > 1 ? ` ×${n}` : "")).join("、") : "減点なし。");
+    settle(); ST.trips++; earn(tot * 10); saveST();
+    $("rl").textContent = `売上 ${yen(run.fare)} (採点の手当 ${yen(tot * 10 * (run.auto ? 0.5 : 1))} を含む)、所持金 ${yen(ST.yen)}。走行 ${km.toFixed(1)} km、${eff}` + (run.regen > 0.01 ? `、回生 ${run.regen.toFixed(2)} kWh` : "") + "。" + (Object.keys(cnt).length ? "減点: " + Object.entries(cnt).map(([a, n]) => a + (n > 1 ? ` ×${n}` : "")).join("、") : "減点なし。");
     setState("res");
   }, 2200);
 }
@@ -694,7 +800,7 @@ function finish() {
 // ----- 横断歩道の歩行者 -----
 function stepWalkers(dt) {
   const [sg, d] = nextSig(run.path, run.s + FR);
-  if (sg && sg.turn && d < 90 && sg !== run.wsg) { run.wsg = sg; run.wst = 0; }
+  if (sg && sg.turn && d < 90 && !(run.wsg && sg.i === run.wsg.i && sg.j === run.wsg.j && sg.turn === run.wsg.turn && sg.axis === run.wsg.axis)) { run.wsg = sg; run.wst = 0; }
   if (run.wsg && !run.wst) { const w = run.wsg, p = phase(w.i, w.j, w.axis); if (p < 2 && Math.hypot(w.p[0] - bus.x, w.p[1] - bus.z) < 120) { run.wst = 1; const n = 1 + Math.floor(Math.random() * 3);
     for (let q = 0; q < n; q++) { const s = Math.random() < 0.5 ? 1 : -1, o = 10.2 + Math.random() * 2.2, e = HW + 0.8 + Math.random() * 1.2, r = [-w.d2[1], w.d2[0]], cx = w.p[0] + w.d2[0] * o, cz = w.p[1] + w.d2[1] * o; walkers.push(person({ x: cx + r[0] * e * s, z: cz + r[1] * e * s, y: 0.08, sp: 1.25 + Math.random() * 0.4, tx: cx - r[0] * (HW + 1.5) * s, tz: cz - r[1] * (HW + 1.5) * s })); } } }
   for (const p of walkers.slice()) {
@@ -715,13 +821,13 @@ function autoSteer(dt) {
 }
 const steerMax = v => DMAX / (1 + (v / 9.5) ** 2);
 function autoInd() { const [sg, d] = nextSig(run.path, run.s + FR); if (sg && sg.turn && d < 32) bus.ind = sg.turn; const st = run.path.stops[run.idx]; if (st && run.at !== run.idx && st.tgt - run.s < 35 && st.tgt > run.s && wantStop(st) && !(sg && sg.turn && d < 32)) bus.ind = -1; }
-const wantStop = st => st.wait.length > 0 || run.idx === run.path.stops.length - 1 || run.onb.some(p => p.dest === run.idx);
+const wantStop = st => st.wait.length > 0 || isLast() || run.onb.some(offHere);
 function autoPedal() {
   const p = run.path, v = bus.v, sF = run.s + FR; let need = 0, hold = false, lim = 10.6;
   const con = (d, v2) => { if (d < 0.25 && !v2) hold = true; need = Math.max(need, v2 ? (v * v - v2) / (2 * Math.max(d, 0.15)) : d > 1.2 && v > 1.1 ? (v * v - 1.1) / (2 * (d - 1)) : v * v / (2 * Math.max(d, 0.15))); };   // 止まり際はブレーキを抜いて、すっと止まる
   for (let d = 0; d < 46; d += 2) { const k = p.k[pathAt(p, run.s + d)]; if (k > 0.008) { const v2 = Math.min(1.0 / k, 100); if (v * v > v2) con(Math.max(d - 1, 0.6), v2); if (d < 3) lim = Math.min(lim, Math.sqrt(v2)); } }
   const [sg, sd] = nextSig(p, sF);
-  if (sg && sd < 60) { const st = sig(sg.i, sg.j, sg.axis); let stop = !(st === "g" || (st === "a" && sg.turn === 1)); if (st === "y" && v * v / (2 * Math.max(sd, 0.1)) > 2) stop = false;
+  if (sg && sd < 60) { const st = sig(sg.i, sg.j, sg.axis); let stop = !(st === "g" || (st === "a" && sg.turn === 1)); if (st === "y" && v * v / (2 * Math.max(sd, 0.1)) > 2.4) stop = false;
     if (st === "g" && phase(sg.i, sg.j, sg.axis) + sd / Math.max(v, 4) > 17.5) stop = true;
     if (!stop && sg.turn === 1 && st === "g" && sd > -0.5) for (const c of cars) { const dx = c.x - sg.p[0], dz = c.z - sg.p[1], f = dx * sg.d1[0] + dz * sg.d1[1], r = -dx * sg.d1[1] + dz * sg.d1[0], hd = Math.sin(c.th) * sg.d1[0] - Math.cos(c.th) * sg.d1[1]; if ((f > -8 && f < 80 && r > 0.5 && r < 5 && hd < -0.2) || (Math.abs(f) < 16 && r > 0 && r < 24 && hd < 0.5 && c.v > 0.5)) stop = true; }
     if (stop && sd > -1) con(sd - 0.7); }
@@ -734,7 +840,7 @@ const brakeFor = a => Math.pow(clamp(a * mass() / (7 * (BT.empty + 1500)), 0, 1)
 function autoDoors() {
   const st = run.path.stops[run.idx]; if (!st) return;
   if (!run.open && run.at !== run.idx && Math.abs(run.s - st.tgt) < 1.2 && bus.v < 0.05 && wantStop(st)) setDoor(true);
-  if (run.open && run.done && !run.over && run.moving === 0 && clock() >= st.sched) setDoor(false);
+  if (run.open && run.done && !run.over && run.moving === 0 && (run.free || clock() >= st.sched)) setDoor(false);
 }
 
 // ----- 物理 -----
@@ -751,21 +857,26 @@ function physics(dt) {
   if (locked && input.thr > 0.3 && Math.abs(b.v) < 0.1 && !run.auto && ding("lock", 4)) say(run.open ? "ドアを閉めてから発車" : "車高を戻しています", "");
   b.thr += ((locked ? 0 : input.thr) - b.thr) * clamp(dt * 5, 0, 1); b.brk += ((locked ? 0.7 : input.brk) - b.brk) * clamp(dt * (input.brk > b.brk ? 6 : 9), 0, 1);
   const av = Math.abs(b.v), sgn = b.rev ? -1 : 1; let F = 0; b.kw = 0;
-  if (cfg.bus === "diesel") {
+  if (isD()) {
     // ディーゼル: data.json のトルクカーブと 7 速 AT。過給の遅れもある
-    const gr = b.rev ? 3.8 : CARD.gears[b.gear - 1], ratio = gr * CARD.final, wr = av / 0.48 * ratio * 9.549, stall = 750 + 850 * b.thr;
-    const rpm = Math.max(CARD.idle, b.gear === 1 || b.rev ? Math.max(wr, lerp(CARD.idle, stall, clamp(1 - av / 5, 0, 1) * clamp(b.thr * 3, 0, 1))) : wr); b.rpm += (rpm - b.rpm) * clamp(dt * 9, 0, 1);
-    if (b.shiftT > 0) b.shiftT -= dt; else if (!b.rev) { const up = 1250 + 950 * b.thr, dn = 780 + 350 * b.thr; if (wr > up && b.gear < 7) { b.gear++; b.shiftT = 0.45; fx("at_shift", 0.35, 0.8); } else if (wr < dn && b.gear > 1) { b.gear--; b.shiftT = 0.3; } }
+    const MT = BT.mt, GR = MT || CARD.gears, gr = b.rev ? (MT ? 5.6 : 3.8) : GR[b.gear - 1], ratio = gr * CARD.final, wr = av / 0.48 * ratio * 9.549, stall = 750 + 850 * b.thr;
+    const rpm = b.shiftT > 0 && MT ? Math.max(CARD.idle, wr) : Math.max(CARD.idle, b.gear === 1 || b.rev ? Math.max(wr, lerp(CARD.idle, stall, clamp(1 - av / 5, 0, 1) * clamp(b.thr * 3, 0, 1))) : wr); if (!(b.stallT > 0)) b.rpm += (rpm - b.rpm) * clamp(dt * (MT ? 6 : 9), 0, 1);
+    if (b.stallT > 0) { b.stallT -= dt; b.rpm *= Math.exp(-dt * 5); }
+    if (b.shiftT > 0) b.shiftT -= dt; else if (MT && !run.auto) {
+      // マニュアル: 高いギアで発進するとエンスト、回転が低すぎるとガクガクする (クラッチは自動)
+      if (!b.rev && b.gear >= 3 && av < 1.2 && b.thr > 0.25 && !(b.stallT > 0)) { b.stallT = 1.8; run.bad = true; say("エンスト。1〜2 速で発進", "bad"); fx("bump", 0.6, 0.6); b.pv += 0.12; }
+      else if (!b.rev && b.gear >= 3 && wr < 620 && av > 1.2 && b.thr > 0.3) { b.pv += (Math.random() - 0.5) * 0.12; lose("comfort", 2, "回転が低すぎてガクガク。シフトダウン", 4); }
+    } else if (!b.rev) { const up = 1250 + 950 * b.thr, dn = 780 + 350 * b.thr; if (wr > up && b.gear < GR.length) { b.gear++; b.shiftT = 0.45; MT ? mtSound() : fx("at_shift", 0.35, 0.8); } else if (wr < dn && b.gear > 1) { b.gear--; b.shiftT = 0.3; } }
     const sp = clamp((b.rpm - CARD.turbo.spool_start * 0.7) / 600, 0, 1) * b.thr; b.boost += (sp - b.boost) * clamp(dt / (sp > b.boost ? CARD.turbo.lag : 0.25), 0, 1);
-    F = b.thr * lerp(tq(CARD.tq_na, b.rpm), tq(CARD.torque, b.rpm), b.boost) * ratio * 0.88 / 0.48 * (b.shiftT > 0 ? 0.35 : 1); if (av > 24) F = 0;
-    F = Math.min(F, 17500 * (0.35 + 0.65 * b.thr)); b.kw = Math.max(0, F * av / 1000); run.used += (0.55 + b.kw / 0.38 / 9.8) / 3600 * dt;   // 熱効率 38%、軽油 9.8 kWh/L
+    F = b.thr * lerp(tq(CARD.tq_na, b.rpm), tq(CARD.torque, b.rpm), b.boost) * ratio * 0.88 / 0.48 * (b.shiftT > 0 ? (MT ? 0 : 0.35) : 1); if (av > 24 || b.stallT > 0 || b.rpm > CARD.redline) F = 0;
+    F = Math.min(F, 17500 * (0.35 + 0.65 * b.thr)) * (1 + 0.12 * up("power")); b.kw = Math.max(0, F * av / 1000); run.used += (0.55 + b.kw / 0.38 / 9.8) / 3600 * dt;   // 熱効率 38%、軽油 9.8 kWh/L
   } else {
     // モーター: 踏んだ瞬間から力が出る。変速なし。アクセルを戻すと回生
-    F = Math.min(BT.f * 0.95, BT.kw * 1000 / Math.max(av, 1)) * Math.pow(b.thr, 1.15); if (av > 23) F = 0; b.rpm = av / 0.48 * BT.ratio * 9.549; b.kw = F * av / 1000;
+    F = Math.min(BT.f * 0.95, BT.kw * 1000 / Math.max(av, 1)) * Math.pow(b.thr, 1.15) * (1 + 0.12 * up("power")); if (av > 23) F = 0; b.rpm = av / 0.48 * BT.ratio * 9.549; b.kw = F * av / 1000;
     const eff = cfg.bus === "ev" ? 0.88 : 0.5, kwh = (b.kw / eff + 3) / 3600 * dt; run.used += cfg.bus === "ev" ? kwh : kwh / 33.3;     // 水素 33.3 kWh/kg
   }
   let Fb = 7 * Math.pow(b.brk, 1.5) * (BT.empty + 1500);                         // ブレーキの力は一定なので、お客さんが多いほど止まりにくい
-  let eb = b.thr < 0.04 && av > 1.5 ? (cfg.bus === "diesel" ? 0.28 : 0.5) * clamp((av - 1.5) / 3, 0, 1) * BT.empty : 0;
+  let eb = b.thr < 0.04 && av > 1.5 ? (isD() ? 0.28 : 0.5) * clamp((av - 1.5) / 3, 0, 1) * BT.empty : 0;
   if (BT.regen && av > 1.5) { const r = Math.min(eb + Fb, BT.regen * 1000 / av); if (b.thr < 0.04) { const k = r * av / 1000; b.kw = -k; const e = k * 0.72 / 3600 * dt; run.regen += e; run.used = Math.max(0, run.used - (cfg.bus === "ev" ? e : e / 33.3 / 0.5)); } }
   Fb = Math.min(Fb, m * 9.81 * (rain ? 0.45 : 0.72));
   const drag = 0.5 * 1.2 * 5.2 * b.v * av + (av > 0.02 ? 0.008 * m * 9.81 * Math.sign(b.v) : 0), v0 = b.v;
@@ -773,7 +884,7 @@ function physics(dt) {
   if (b.brk < 0.02 && b.thr < 0.02 && Math.abs(b.v) < 0.12) b.v = 0;             // 坂がないので、止まったらそのまま止まっている
   if (b.rev) b.v = clamp(b.v, -2.2, 3);
   const ax = (b.v - v0) / dt;
-  if (v0 > 0.02 && b.v === 0 && !run.over) { if (b.fx < -1.55) lose("comfort", 2, "止まり際にカックン", 3); else if (b.fx > -0.9 && run.at !== run.idx && Math.abs(run.s - run.path.stops[run.idx].tgt) < 2 && ding("soft", 8)) say("なめらかな停車", "good"); b.sway = b.fx; airFx(0.16); if (cfg.bus === "fc" && ding("purge", 12)) airFx(0.3, 1500); }
+  if (v0 > 0.02 && b.v === 0 && !run.over) { if (b.fx < -1.55) lose("comfort", 2, "止まり際にカックン", 3); else if (b.fx > -0.9 && run.at !== run.idx && Math.abs(run.s - (run.path.stops[run.idx] || { tgt: 1e9 }).tgt) < 2 && ding("soft", 8)) say("なめらかな停車", "good"); b.sway = b.fx; airFx(0.16); if (cfg.bus === "fc" && ding("purge", 12)) airFx(0.3, 1500); }
   // 曲がる (低速なので前輪の向きに素直に進む。速すぎると外へふくらむ)
   const st = wheel.angle / WMAX * steerMax(b.v); b.st += (st - b.st) * clamp(dt * 10, 0, 1); let yaw = b.v * Math.tan(b.st) / BL; const amax = (rain ? 3.6 : 5.2); if (Math.abs(yaw * b.v) > amax) yaw = Math.sign(yaw) * amax / Math.max(av, 0.1);
   const ox = b.x, oz = b.z, oth = b.th; b.th += yaw * dt; b.x += Math.sin(b.th) * b.v * dt; b.z -= Math.cos(b.th) * b.v * dt; b.yaw = yaw; b.spin += b.v * dt / 0.48; run.dist += av * dt;
@@ -794,7 +905,7 @@ function physics(dt) {
   ride(dt, av);
 }
 function ride(dt, av) {   // 乗り心地と運転の採点
-  const b = bus, stand = run.onb.filter(p => p.seat < 0 && !p.exit).length, k = (run.onb.length ? 1 : 0.4) * (1 + Math.min(stand, 12) * 0.05), g = Math.hypot(b.fx, b.fy);
+  const b = bus, stand = run.onb.filter(p => p.seat < 0 && !p.exit).length, k = (run.onb.length ? 1 : 0.4) * (1 - 0.2 * up("susp")) * (1 + Math.min(stand, 12) * 0.05), g = Math.hypot(b.fx, b.fy);
   run.g = g; if (g > 1.5 && !run.over) run.comfort = Math.max(0, run.comfort - (g - 1.5) * dt * 3 * k);
   if (b.fx < -3) lose("comfort", 5 * k, stand ? "急ブレーキ。立っている人がよろけた" : "急ブレーキ", 4); if (b.fx > 1.95) lose("comfort", 3 * k, "急発進", 4); if (Math.abs(b.fy) > 2.3) lose("comfort", 4 * k, "カーブが速すぎる", 4);
   if (run.moving && av > 0.5 && !run.open && Math.abs(b.fx) > 1.0) lose("comfort", 4, "着席前の急な発車", 6);
@@ -802,7 +913,7 @@ function ride(dt, av) {   // 乗り心地と運転の採点
   // 経路の上の現在位置
   const p = run.path, s0 = run.s; let bd = 1e9, bs = s0; for (let d = -8; d <= 14; d += STEP) { const q = p.pts[pathAt(p, s0 + d)], e = (q[0] - b.x) ** 2 + (q[1] - b.z) ** 2; if (e < bd) { bd = e; bs = s0 + d; } }
   const i = pathAt(p, bs), th = p.th[i], u = (b.x - p.pts[i][0]) * Math.sin(th) - (b.z - p.pts[i][1]) * Math.cos(th); run.s = clamp(i * STEP + clamp(u, -1, 1), 0, p.len - 1); run.offR = Math.sqrt(bd);
-  if (run.offR > 14 && ding("off", 8)) say("経路から外れた。「復帰」で戻れる", "bad");
+  if (!run.free && run.offR > 14 && ding("off", 8)) say("経路から外れた。「復帰」で戻れる", "bad");
   const f0 = s0 + FR, f1 = run.s + FR;
   for (const q of p.sigs) {
     if (f0 < q.s && f1 >= q.s && run.offR < 6) { const s = sig(q.i, q.j, q.axis); if (s === "r" || (s === "a" && q.turn !== 1)) lose("safe", 20, "信号無視", 2); }
@@ -810,9 +921,9 @@ function ride(dt, av) {   // 乗り心地と運転の採点
     if (f0 < q.s + 34 && f1 >= q.s + 34 && q.turn) bus.ind = 0;
   }
 }
-function recover() { if (!run || run.open) return; const st = run.path.stops[run.idx], s = clamp(run.s, 0, run.path.len - 20); cars = cars.filter(c => { const q = run.path.pts[pathAt(run.path, s)]; return Math.hypot(c.x - q[0], c.z - q[1]) > 20; }); placeBus(st && run.at !== run.idx && s > st.tgt + 1 ? st.tgt - 12 : s); run.s = s > (st ? st.tgt + 1 : 1e9) && run.at !== run.idx ? st.tgt - 12 : s; wheel.angle = 0; for (const k in bus) if (k[0] === "c") delete bus[k]; run.t += 10; run.safe = Math.max(0, run.safe - 3); say("経路に戻した (+10 秒)", ""); }
+function recover() { if (!run || run.open) return; if (run.free) { const e = whereAmI(); if (e && run.offR > 5) { [run.a, run.b] = e; run.c = null; rebuild(); } } const st = run.path.stops[run.idx], s = clamp(run.s, 0, run.path.len - 20); cars = cars.filter(c => { const q = run.path.pts[pathAt(run.path, s)]; return Math.hypot(c.x - q[0], c.z - q[1]) > 20; }); placeBus(st && run.at !== run.idx && s > st.tgt + 1 ? st.tgt - 12 : s); run.s = s > (st ? st.tgt + 1 : 1e9) && run.at !== run.idx ? st.tgt - 12 : s; wheel.angle = 0; for (const k in bus) if (k[0] === "c") delete bus[k]; run.t += 10; run.safe = Math.max(0, run.safe - 3); say("経路に戻した (+10 秒)", ""); }
 function step(dt) {
-  simT += dt; run.t += dt; stepCars(dt); physics(dt); stepWalkers(dt); stepInside(dt); stepStops(dt);
+  simT += dt; run.t += dt; if (run.free) stepFree(dt); if (!run.demo && run.t > (run.svT || 5)) { run.svT = run.t + 5; settle(); } stepCars(dt); physics(dt); stepWalkers(dt); stepInside(dt); stepStops(dt);
   bus.door = clamp(bus.door + (run.open ? 1 : -1) * dt / 1.1, 0, 1);
   train.position.x += dt * 19; if (train.position.x > 1350) train.position.x = -900;
   if (run.auto) run.usedAuto = true; for (const t of toasts) t.t += dt; toasts = toasts.filter(t => t.t < 3.6);
@@ -820,6 +931,18 @@ function step(dt) {
 
 // ---------- 音 ----------
 const au = { ctx: null, eng: { on: [], off: [] }, fx: {}, lp: {} };
+// マニュアルの変速。音は車のゲームの MT と同じ「スコッ、ガコッ」
+function shift(d) {
+  const b = bus, ng = b.gear + d; if (!BT.mt || b.rev || ng < 1 || ng > BT.mt.length || b.shiftT > 0) return; const wr = Math.abs(b.v) / 0.48 * BT.mt[ng - 1] * CARD.final * 9.549;
+  if (d < 0 && wr > CARD.redline + 150) return say("回転が上がりすぎるので、まだ下げられない", "");
+  if (d < 0 && Math.abs(b.v) > 1 && wr - b.rpm > 700 && b.thr < 0.05) { b.pv -= 0.05; if (wr > 2300) lose("comfort", 1.5, "シフトダウンでガクッ", 3); }
+  b.gear = ng; b.shiftT = 0.5; mtSound();
+}
+function mtSound() {
+  if (!live()) return; const c = au.ctx, knock = (t0, vol, tones, nf, ndec) => { for (const [f, dec, a] of tones) { const o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * 0.85, t0 + dec * 3); g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(vol * a, t0 + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dec * 4); o.connect(g); g.connect(au.master); o.start(t0); o.stop(t0 + dec * 4 + 0.02); }
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = au.nb; f.type = "bandpass"; f.frequency.value = nf; f.Q.value = 1.3; g.gain.setValueAtTime(vol * 0.9, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + ndec); s.connect(f); f.connect(g); g.connect(au.master); s.start(t0, Math.random(), ndec + 0.02); };
+  const t = c.currentTime; knock(t, 0.4, [[1000, 0.006, 0.5]], 1900, 0.04); knock(t + 0.24, 0.8, [[150, 0.022, 1], [360, 0.014, 0.6]], 560, 0.06); knock(t + 0.245, 1.1, [[62, 0.035, 1]], 140, 0.04); setTimeout(() => airFx(0.08), 420);
+}
 const FXN = ["at_shift", "bump", "road_noise", "brake", "brake_squeak", "whistle_1600", "whistle_2400"], RPMS = [1000, 1500, 2000, 2500, 3000];
 async function initAudio() {
   const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; if (au.ctx) { au.ctx.resume(); return; }
@@ -847,8 +970,8 @@ function announce(text) { if (!live() || !voice) return; tone(988, 0, 0.5, 0.1);
 let blinkP = false;
 function updateAudio() {
   if (!au.ctx || !au.master) return; const t = au.ctx.currentTime, on = live(), S = (o, v, k) => o && o.g.gain.setTargetAtTime(on ? v : 0, t, k || 0.05), b = bus, av = Math.abs(b.v || 0), out = view === 1 || view === 3;
-  au.cab.frequency.setTargetAtTime(out ? 5200 : 1500, t, 0.1); const D = cfg.bus === "diesel", rpm = Math.max(b.rpm || 550, 500), r2 = clamp(rpm, 1000, 2999), i0 = Math.floor((r2 - 1000) / 500), fr = (r2 - 1000) / 500 - i0, ld = clamp((b.thr || 0) * (b.shiftT > 0 ? 0.3 : 1), 0, 1);
-  for (const k of ["on", "off"]) au.eng[k].forEach(a => { const i = RPMS.indexOf(a.r); let v = i === i0 ? 1 - fr : i === i0 + 1 ? fr : 0; v = Math.sqrt(v) * (k === "on" ? 0.22 + 0.78 * ld : 0.7 * (1 - ld) + 0.05) * (rpm < 800 ? 0.7 : 1); S(a, D ? v : 0, 0.04); a.s.playbackRate.setTargetAtTime(rpm / a.r, t, 0.02); });
+  au.cab.frequency.setTargetAtTime(out ? 5200 : 1500, t, 0.1); const D = isD(), rpm = Math.max(b.rpm || 550, 300), r2 = clamp(rpm, 1000, 2999), i0 = Math.floor((r2 - 1000) / 500), fr = (r2 - 1000) / 500 - i0, ld = clamp((b.thr || 0) * (b.shiftT > 0 ? 0.3 : 1), 0, 1);
+  for (const k of ["on", "off"]) au.eng[k].forEach(a => { const i = RPMS.indexOf(a.r); let v = i === i0 ? 1 - fr : i === i0 + 1 ? fr : 0; v = Math.sqrt(v) * (k === "on" ? 0.22 + 0.78 * ld : 0.7 * (1 - ld) + 0.05) * (rpm < 800 ? 0.7 : 1); S(a, D && !(b.stallT > 0) ? v : 0, 0.04); a.s.playbackRate.setTargetAtTime(rpm / a.r, t, 0.02); });
   if (au.lp.whistle_1600) { S(au.lp.whistle_1600, D ? 0.05 * (b.boost || 0) : 0); au.lp.whistle_1600.s.playbackRate.setTargetAtTime(0.7 + 0.6 * (b.boost || 0), t, 0.1); }
   // モーター: 回転に比例する高い音。発進の低速はインバーターの一定の高さの音
   const M = D ? 0 : 1, rp = (b.rpm || 0) / 60, pw = clamp(Math.abs(b.kw || 0) / 120, 0, 1), f1 = clamp(rp * 24, 60, 5000), mv = clamp(av / 2, 0, 1);
@@ -901,10 +1024,10 @@ function updateCam(dt, snap) {
   cam.updateProjectionMatrix();
 }
 function drawDash() {
-  const c = dashC.getContext("2d"), b = bus, D = cfg.bus === "diesel"; c.fillStyle = "#0b0e10"; c.fillRect(0, 0, 512, 192);
+  const c = dashC.getContext("2d"), b = bus, D = isD(); c.fillStyle = "#0b0e10"; c.fillRect(0, 0, 512, 192);
   const dial = (x, v, max, lab, red, step) => { c.strokeStyle = "#5c666c"; c.lineWidth = 4; c.beginPath(); c.arc(x, 100, 82, 2.36, 7.07); c.stroke(); c.fillStyle = "#dfe6e8"; c.font = "bold 17px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; for (let q = 0; q <= max + 0.01; q += step) { const a = 2.36 + q / max * 4.71; c.strokeStyle = q >= red ? "#ff5040" : "#dfe6e8"; c.lineWidth = 3; c.beginPath(); c.moveTo(x + Math.cos(a) * 81, 100 + Math.sin(a) * 81); c.lineTo(x + Math.cos(a) * 70, 100 + Math.sin(a) * 70); c.stroke(); c.fillText(q, x + Math.cos(a) * 55, 100 + Math.sin(a) * 55); } c.font = "14px sans-serif"; c.fillText(lab, x, 146); const a = 2.36 + clamp(v / max, 0, 1.03) * 4.71; c.strokeStyle = "#ff6a2a"; c.lineWidth = 5; c.beginPath(); c.moveTo(x, 100); c.lineTo(x + Math.cos(a) * 68, 100 + Math.sin(a) * 68); c.stroke(); c.fillStyle = "#33393d"; c.beginPath(); c.arc(x, 100, 9, 0, 7); c.fill(); };
   dial(98, Math.abs(b.v) * 3.6, 100, "km/h", 200, 20); if (D) dial(414, b.rpm / 100, 30, "x100 rpm", 26, 5); else dial(414, Math.max(0, b.kw), 250, "kW", 999, 50);
-  const lamp = (x, y, on, col, t) => { c.fillStyle = on ? col : "#23292c"; c.font = "bold 20px " + JP; c.textAlign = "center"; c.fillText(t, x, y); }; lamp(210, 34, b.ind < 0 && blink(), "#3dff6a", "◀"); lamp(302, 34, b.ind > 0 && blink(), "#3dff6a", "▶"); lamp(256, 72, run.open, "#ff5040", "ドア開"); lamp(256, 104, b.brk > 0.05, "#ff5040", "ブレーキ"); lamp(256, 136, b.kn > 0.05, "#ffc21a", "ニーリング"); c.fillStyle = "#e8f0f2"; c.font = "bold 24px sans-serif"; c.fillText(b.rev ? "R" : D ? "D" + b.gear : b.kw < -1 ? "回生" : "D", 256, 170); dashT.needsUpdate = true;
+  const lamp = (x, y, on, col, t) => { c.fillStyle = on ? col : "#23292c"; c.font = "bold 20px " + JP; c.textAlign = "center"; c.fillText(t, x, y); }; lamp(210, 34, b.ind < 0 && blink(), "#3dff6a", "◀"); lamp(302, 34, b.ind > 0 && blink(), "#3dff6a", "▶"); lamp(256, 72, run.open, "#ff5040", "ドア開"); lamp(256, 104, b.brk > 0.05, "#ff5040", "ブレーキ"); lamp(256, 136, b.kn > 0.05, "#ffc21a", "ニーリング"); c.fillStyle = "#e8f0f2"; c.font = "bold 24px sans-serif"; c.fillText(b.rev ? "R" : D ? (BT.mt ? "" : "D") + b.gear : b.kw < -1 ? "回生" : "D", 256, 170); c.fillStyle = "#8d989c"; c.font = "15px sans-serif"; c.fillText((odo() + run.dist / 1000 - (run.kmS || 0)).toFixed(1) + " km", 98, 176); dashT.needsUpdate = true;
 }
 let fr = 0;
 function render(dt) {
@@ -935,8 +1058,9 @@ function layout() {
   const iy = h - R * 2.2 - u * 7.5; add("il", 0, iy, u * 9.5, u * 6.5); add("ir", u * 11, iy, u * 9.5, u * 6.5);
   const ph = port ? h * 0.24 : h * 0.5, py = h - ph; add("acc", w - u * 8, py, u * 8, ph); add("brk", w - u * 17.5, py, u * 8, ph);
   const dx = w - u * 30; add("door", dx, h - u * 11, u * 11, u * 11); add("kneel", dx, h - u * 18, u * 11, u * 6); add("gear", dx, h - u * 25, u * 11, u * 6);
+  if (BT.mt) { if (port) { add("dn", w - u * 17.5, py - u * 8.5, u * 8, u * 7); add("up", w - u * 8, py - u * 8.5, u * 8, u * 7); } else { add("up", dx - u * 11.5, h - u * 25, u * 10.5, u * 12); add("dn", dx - u * 11.5, h - u * 12, u * 10.5, u * 12); } }
   if (port) { add("next", 0, u * 7, w - u * 16, u * 17); add("map", w - u * 15, u * 7, u * 15, u * 17); add("load", 0, u * 25.5, u * 25, u * 11.5); add("spd", u * 26.5, u * 25.5, w - u * 26.5, u * 11.5); }
-  else { const nx = u * 49; add("next", nx, 0, w - nx - u * 17, u * 14.5); add("map", w - u * 16, 0, u * 16, u * 14.5); add("load", 0, u * 7, u * 24, u * 11.5); add("spd", u * 25, h - u * 9.5, Math.min(u * 25, dx - u * 26), u * 9.5); }
+  else { const nx = u * 49; add("next", nx, 0, w - nx - u * 17, u * 14.5); add("map", w - u * 16, 0, u * 16, u * 14.5); add("load", 0, u * 7, u * 24, u * 11.5); add("spd", u * 25, h - u * 9.5, Math.min(u * 25, dx - u * (BT.mt ? 37.5 : 26)), u * 9.5); }
   return L;
 }
 const inR = (p, r, m) => p.x >= r.x - (m || 0) && p.x <= r.x + r.w + (m || 0) && p.y >= r.y - (m || 0) && p.y <= r.y + r.h + (m || 0);
@@ -946,18 +1070,20 @@ function hud() {
   const btn = (k, t, on, sz) => { const r = L[k]; glass(r.x, r.y, r.w, r.h, u * 1.3, on ? (typeof on === "string" ? on : "rgba(255,197,46,.92)") : null); txt(t, r.x + r.w / 2, r.y + r.h / 2, u * (sz || 2.1), on === true ? "#1c1600" : "#fff", "center", 700, r.w - u); };
   btn("menu", "停止"); btn("view", VIEWS[view]); btn("auto", "自動運転", run.auto); btn("rec", "復帰"); btn("horn", "警笛", b.horn);
   // 次の停留所
-  { const r = L.next, p = L.port, x = r.x + u * 1.6, d = st.tgt - run.s, last = run.idx === run.path.stops.length - 1; glass(r.x, r.y, r.w, r.h, u * 1.6); const here = run.at === run.idx;
+  { const r = L.next, p = L.port, x = r.x + u * 1.6, d = st.tgt - run.s, last = isLast(); glass(r.x, r.y, r.w, r.h, u * 1.6); const here = run.at === run.idx;
     txt(here ? (last ? "終点" : "停車中") : last ? "次は終点" : "次は", x, r.y + u * 2.3, u * 2, "#bfe0d2", "left", 600); txt(st.name, x, r.y + u * 5.6, u * 3.6, "#fff", "left", 800, r.w - u * 3);
-    const dt = clock() - st.sched, lt = dt > 0 ? `+${Math.floor(dt / 60)}:${String(Math.floor(dt % 60)).padStart(2, "0")}` : `−${Math.floor(-dt / 60)}:${String(Math.floor(-dt % 60)).padStart(2, "0")}`;
+    if (run.free) { const n = run.onb.filter(offHere).length; txt(here ? (run.done ? "ドアを閉めて発車" : "乗り降り中") : d < -0.5 ? `${Math.round(-d)} m 行き過ぎ` : d < 30 ? `あと ${Math.max(d, 0).toFixed(1)} m` : `あと ${Math.round(d / 10) * 10} m`, x, r.y + u * 9.6, u * 2.4, d < 30 || here ? Y : "#fff", "left"); txt(`降りる ${n}人  待つ ${st.wait.length}人`, r.x + r.w - u * 1.4, r.y + u * 9.6, u * 1.85, n ? "#ff9c86" : "#d5e8df", "right", 700); txt("売上 " + yen(run.fare), x, r.y + u * (p ? 13.4 : 12.4), u * 2.1, "#8ff0c4", "left", 700); txt("所持金 " + yen(ST.yen), r.x + r.w - u * 1.4, r.y + u * (p ? 13.4 : 12.4), u * 1.8, "#d5e8df", "right", 600); }
+    else { const dt = clock() - st.sched, lt = dt > 0 ? `+${Math.floor(dt / 60)}:${String(Math.floor(dt % 60)).padStart(2, "0")}` : `−${Math.floor(-dt / 60)}:${String(Math.floor(-dt % 60)).padStart(2, "0")}`;
     const y2 = r.y + u * 9.6, y3 = r.y + u * (p ? 13 : 12.4); txt(here ? "発車 " + hms(st.sched, true) : d < -0.5 ? `${Math.round(-d)} m 行き過ぎ` : d < 30 ? `あと ${Math.max(d, 0).toFixed(1)} m` : `あと ${Math.round(d / 10) * 10} m`, x, y2, u * 2.7, d < 30 || here ? Y : "#fff", "left", 700);
     txt("時刻表 " + hms(st.sched, true) + "  現在 " + hms(clock(), true), x, y3, u * 1.75, "#d5e8df", "left", 500, r.w - u * 11); txt(lt, r.x + r.w - u * 1.4, y3, u * 2.1, dt > 60 ? "#ff8a70" : dt > 0 ? Y : "#8ff0c4", "right", 700);
-    if (run.req) { rr(r.x + r.w - u * 13, r.y + u * 8, u * 11.7, u * 3.1, u * 0.6); g.fillStyle = "#d8322a"; g.fill(); txt("次 止まります", r.x + r.w - u * 7.15, r.y + u * 9.6, u * 1.7, "#fff"); } }
+    if (run.req) { rr(r.x + r.w - u * 13, r.y + u * 8, u * 11.7, u * 3.1, u * 0.6); g.fillStyle = "#d8322a"; g.fill(); txt("次 止まります", r.x + r.w - u * 7.15, r.y + u * 9.6, u * 1.7, "#fff"); } } }
   // 曲がる案内
   { const [sg, d] = nextSig(run.path, run.s + FR); if (sg && sg.turn && d < 130) { const r = L.next, x = L.port ? L.map.x : r.x, w = u * 16, y = (L.port ? L.load.y + L.load.h : r.y + r.h) + u; glass(x, y, w, u * 5, u, "rgba(31,99,181,.88)"); txt((sg.turn > 0 ? "▶ 右折 " : "◀ 左折 ") + (d > 5 ? Math.round(d / 5) * 5 + " m" : ""), x + w / 2, y + u * 2.5, u * 2.3); } }
   // 地図: 進む向きが上
   { const r = L.map; glass(r.x, r.y, r.w, r.h, u * 1.6); g.save(); rr(r.x, r.y, r.w, r.h, u * 1.6); g.clip(); const cx = r.x + r.w / 2, cy = r.y + r.h * 0.62, k = r.w / 330, s = Math.sin(-b.th), c = Math.cos(-b.th), T = (x, z) => { const dx = (x - b.x) * k, dz = (z - b.z) * k; return [cx + dx * c - dz * s, cy + dx * s + dz * c]; };
     g.lineCap = "round"; g.strokeStyle = "rgba(255,255,255,.22)"; g.lineWidth = u * 0.9; g.beginPath(); for (let i = 1; i < 3; i++) { g.moveTo(...T(X[i], Z[0])); g.lineTo(...T(X[i], Z[3])); g.moveTo(...T(X[0], Z[i])); g.lineTo(...T(X[3], Z[i])); } g.stroke();
     const line = (a, e, col, w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); for (let q = Math.max(0, a); q < Math.min(e, run.path.len); q += 8) g.lineTo(...T(...run.path.pts[pathAt(run.path, q)])); g.stroke(); }; line(run.s - 200, run.s, "rgba(255,255,255,.35)", u * 0.8); line(run.s, run.s + 420, Y, u * 0.9);
+    if (run.free) for (const f of FS) { const n = run.onb.filter(p => p.to === f.name).length; if (!n) continue; const [x, y] = T(f.x, f.z); g.fillStyle = "#ff8a70"; g.beginPath(); g.arc(x, y, u * 0.95, 0, 7); g.fill(); }
     run.path.stops.forEach((q, i) => { const [x, y] = T(q.x, q.z); g.fillStyle = i === run.idx ? "#d8322a" : i > run.idx ? "#fff" : "#789"; g.beginPath(); g.arc(x, y, u * (i === run.idx ? 1 : 0.7), 0, 7); g.fill(); });
     g.fillStyle = "#fff"; g.strokeStyle = "#0f2a22"; g.lineWidth = u * 0.3; g.beginPath(); g.moveTo(cx, cy - u * 1.6); g.lineTo(cx + u * 1.1, cy + u * 1.2); g.lineTo(cx - u * 1.1, cy + u * 1.2); g.closePath(); g.fill(); g.stroke(); g.restore(); }
   // 乗客と荷重: 4 輪それぞれにかかる重さ、揺れ (玉が輪の外に出ると乗り心地が下がる)
@@ -967,8 +1093,9 @@ function hud() {
     const cx = r.x + r.w - u * 3.7, cy = r.y + r.h / 2, R = u * 3; g.strokeStyle = "rgba(255,255,255,.35)"; g.lineWidth = DPR; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.stroke(); g.strokeStyle = "#8ff0c4"; g.beginPath(); g.arc(cx, cy, R * 0.5, 0, 7); g.stroke(); const m = Math.min(1, 3 / Math.max(run.g || 0, 0.01)), gx = -b.fy / 3 * m * R, gy = b.fx / 3 * m * R; g.fillStyle = (run.g || 0) > 1.5 ? "#ff5a40" : "#8ff0c4"; g.beginPath(); g.arc(cx + gx, cy + gy, u * 0.75, 0, 7); g.fill(); }
   // 速度
   { const r = L.spd, k = Math.abs(b.v) * 3.6; glass(r.x, r.y, r.w, r.h, u * 1.6); txt(Math.round(k), r.x + u * 7.4, r.y + r.h * 0.52, u * 6, k > 43 ? "#ff8a70" : "#fff", "right", 800); txt("km/h", r.x + u * 8, r.y + r.h * 0.68, u * 1.7, "#d5e8df", "left", 600);
-    const x = r.x + u * 14, w = r.w - u * 15.4, D = cfg.bus === "diesel"; if (w > u * 5) { txt(b.rev ? "後退" : D ? "D " + b.gear + "速" : b.kw < -1 ? "回生充電" : "モーター", x, r.y + r.h * 0.26, u * 1.9, !D && b.kw < -1 ? "#8ff0c4" : "#fff", "left", 700, w); g.fillStyle = "rgba(255,255,255,.16)"; g.fillRect(x, r.y + r.h * 0.44, w, u * 1.1); if (D) { g.fillStyle = b.rpm > 2300 ? "#ff8a70" : "#59c9ff"; g.fillRect(x, r.y + r.h * 0.44, w * clamp(b.rpm / 2800, 0, 1), u * 1.1); } else { const z = x + w * 0.35; g.fillStyle = b.kw < 0 ? "#8ff0c4" : "#59c9ff"; const l = b.kw < 0 ? w * 0.35 * clamp(b.kw / 160, -1, 0) : w * 0.65 * clamp(b.kw / 250, 0, 1); g.fillRect(z, r.y + r.h * 0.44, l, u * 1.1); g.fillStyle = "#fff"; g.fillRect(z, r.y + r.h * 0.4, DPR, u * 1.8); }
-      txt((cfg.bus === "ev" ? "電力 " : cfg.bus === "fc" ? "水素 " : "軽油 ") + run.used.toFixed(BT.dec) + " " + BT.unit, x, r.y + r.h * 0.78, u * 1.7, "#d5e8df", "left", 500, w); } }
+    const x = r.x + u * 14, w = r.w - u * 15.4, D = isD(); if (w > u * 5) { txt(b.rev ? "後退" : D ? (BT.mt ? "MT " : "D ") + b.gear + "速" : b.kw < -1 ? "回生充電" : "モーター", x, r.y + r.h * 0.26, u * 1.9, !D && b.kw < -1 ? "#8ff0c4" : "#fff", "left", 700, w); g.fillStyle = "rgba(255,255,255,.16)"; g.fillRect(x, r.y + r.h * 0.44, w, u * 1.1); if (D) { g.fillStyle = b.rpm > 2300 ? "#ff8a70" : "#59c9ff"; g.fillRect(x, r.y + r.h * 0.44, w * clamp(b.rpm / 2800, 0, 1), u * 1.1); } else { const z = x + w * 0.35; g.fillStyle = b.kw < 0 ? "#8ff0c4" : "#59c9ff"; const l = b.kw < 0 ? w * 0.35 * clamp(b.kw / 160, -1, 0) : w * 0.65 * clamp(b.kw / 250, 0, 1); g.fillRect(z, r.y + r.h * 0.44, l, u * 1.1); g.fillStyle = "#fff"; g.fillRect(z, r.y + r.h * 0.4, DPR, u * 1.8); }
+      txt((cfg.bus === "ev" ? "電力 " : cfg.bus === "fc" ? "水素 " : "軽油 ") + run.used.toFixed(BT.dec) + " " + BT.unit, x, r.y + r.h * 0.7, u * 1.6, "#d5e8df", "left", 500, w); txt(`${(run.dist / 1000).toFixed(1)} km  総 ${(odo() + run.dist / 1000 - (run.kmS || 0)).toFixed(1)}`, x, r.y + r.h * 0.89, u * 1.45, "#d5e8df", "left", 500, w); } }
+  if (BT.mt) { const hot = !run.auto && !b.rev, bl = blink(); btn("up", "シフト ▲", hot && b.rpm > 2050 && b.gear < 6 && bl, 2); btn("dn", "シフト ▼", hot && b.gear > 1 && (b.rpm < 800 || (Math.abs(b.v) < 0.3 && b.gear > 2)) && bl, 2); }
   // ハンドル
   { const w = L.wheel; g.save(); g.globalAlpha = easy ? 0.4 : 1; g.translate(w.x, w.y); g.rotate(wheel.angle * Math.PI / 180); g.lineWidth = w.r * 0.17; g.strokeStyle = "rgba(16,22,24,.88)"; g.beginPath(); g.arc(0, 0, w.r * 0.9, 0, 7); g.stroke(); g.lineWidth = DPR * 1.5; g.strokeStyle = "rgba(255,255,255,.4)"; g.beginPath(); g.arc(0, 0, w.r * 0.985, 0, 7); g.stroke(); g.lineWidth = w.r * 0.13; g.strokeStyle = "rgba(16,22,24,.88)"; g.beginPath(); g.moveTo(-w.r * 0.85, 0); g.lineTo(w.r * 0.85, 0); g.moveTo(0, 0); g.lineTo(0, w.r * 0.85); g.stroke(); g.fillStyle = "#1c2528"; g.beginPath(); g.arc(0, 0, w.r * 0.27, 0, 7); g.fill(); g.fillStyle = Y; g.fillRect(-w.r * 0.05, -w.r * 0.985, w.r * 0.1, w.r * 0.17); g.restore(); if (easy) txt("自動", w.x, w.y, u * 2.2, "#fff"); }
   btn("il", "◀", b.ind < 0 && blink() ? "rgba(255,160,20,.95)" : null, 3); btn("ir", "▶", b.ind > 0 && blink() ? "rgba(255,160,20,.95)" : null, 3);
@@ -976,21 +1103,34 @@ function hud() {
   { const r = L.door; glass(r.x, r.y, r.w, r.h, u * 1.6, dn); txt("ドア", r.x + r.w / 2, r.y + r.h * 0.38, u * 2.9); txt(run.open ? "閉める" : "開ける", r.x + r.w / 2, r.y + r.h * 0.7, u * 2, "#fff", "center", 600); }
   btn("kneel", "ニーリング", b.knOn, 1.7); btn("gear", b.rev ? "R 後退" : "D 前進", b.rev ? "rgba(216,50,42,.9)" : null, 2);
   for (const [k, v, col, t] of [["acc", input.thr, "#35c98a", "アクセル"], ["brk", input.brk, "#ff6a4a", "ブレーキ"]]) { const r = L[k], h = r.h * v; g.save(); g.globalAlpha = run.auto ? 0.5 : 1; glass(r.x, r.y, r.w, r.h, u * 1.6); g.save(); rr(r.x, r.y, r.w, r.h, u * 1.6); g.clip(); g.fillStyle = col; g.fillRect(r.x, r.y + r.h - h, r.w, h); g.restore(); txt(t, r.x + r.w / 2, r.y + r.h - u * 2, u * 1.65, "#fff"); g.restore(); }
+  if (run.big) return bigMap(L);
   // お知らせ
   const cx = L.port ? W / 2 : SA.l + u * 45.5, y0 = L.port ? SA.t + u * 46 : SA.t + u * 21; toasts.slice().reverse().forEach((t, i) => { g.globalAlpha = clamp(Math.min(t.t * 6, (3.6 - t.t) * 2), 0, 1); g.font = `700 ${u * 2.2}px ${JP}`; const w = Math.min(g.measureText(t.text).width + u * 4, L.port ? W * 0.94 : u * 48), y = y0 + i * u * 5.2; glass(cx - w / 2, y, w, u * 4.4, u * 2.2, t.kind === "bad" ? "rgba(190,40,30,.92)" : t.kind === "good" ? "rgba(20,120,78,.92)" : "rgba(10,28,23,.85)"); txt(t.text, cx, y + u * 2.25, u * 2.2, "#fff", "center", 700, w - u * 2); g.globalAlpha = 1; });
+}
+
+// 大きい地図 (北が上): 待っている人 (白) と、乗っている人の行き先 (赤)
+function bigMap(L) {
+  const u = L.u, m = u * 3, w = Math.min(W - SA.l - SA.r, L.port ? 1e9 : u * 96), h = Math.min(H - SA.t - SA.b, w * 1.05), x0 = (W - w) / 2, y0 = (H - h) / 2, k = Math.min((w - m * 2) / 860, (h - m * 2) / 830), kx = Math.min(k * 1.75, (w - u * 24) / 780), ox = W / 2 - 390 * kx, oz = H / 2 - 380 * k, T = (x, z) => [ox + x * kx, oz + z * k], sz = clamp(24 * k, u * 1.25, u * 1.9);
+  glass(x0, y0, w, h, u * 2, "rgba(8,30,24,.95)"); g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = u * 1.1; g.lineCap = "round"; g.beginPath(); for (let i = 1; i < 3; i++) { g.moveTo(...T(X[i], Z[0])); g.lineTo(...T(X[i], Z[3])); g.moveTo(...T(X[0], Z[i])); g.lineTo(...T(X[3], Z[i])); } g.stroke(); rr(...T(X[0], Z[0]), 780 * kx, 760 * k, 60 * k); g.stroke();
+  g.strokeStyle = "#ffc52e"; g.lineWidth = u * 0.7; g.beginPath(); for (let q = run.s; q < (run.free ? Math.min(run.s + 700, run.path.len) : run.path.len); q += 8) g.lineTo(...T(...run.path.pts[pathAt(run.path, q)])); g.stroke();
+  const by = {}; for (const f of run.free ? FS : run.path.stops) { const o = by[f.name] || (by[f.name] = { x: 0, z: 0, c: 0, w: 0, name: f.name }); o.x += f.x; o.z += f.z; o.c++; o.w += f.wait.length + (f.n || 0); }
+  const done = []; for (const o of Object.values(by)) { const ex = o.x / o.c, ez = o.z / o.c, sd = done.some(q => Math.hypot(q[0] - ex, q[1] - ez) < 45) ? -1 : 1; done.push([ex, ez]); const hor = Z.some(z => Math.abs(z - o.z / o.c) < 12), [x, y] = T(o.x / o.c, o.z / o.c), n = run.onb.filter(p => run.free ? p.to === o.name : run.path.stops[p.dest].name === o.name).length; g.fillStyle = n ? "#d8322a" : "#e9f3ee"; g.beginPath(); g.arc(x, y, u * (n ? 1.15 : 0.7), 0, 7); g.fill(); if (n) txt(n, x, y, u * 1.5, "#fff"); const wt = run.free ? "  待" + o.w : "", hot = o.w > 4 ? "#ffc52e" : "#fff"; if (hor) { txt(o.name, x, y - sd * (sd > 0 ? u * 1.9 : u * 1.9), sz, hot, "center", 600); if (wt) txt(wt.trim(), x, y - sd * (u * 1.9 + sz * 1.15), sz * 0.95, hot, "center", 600); } else { txt(o.name, x + sd * u * 1.7, y - (wt ? sz * 0.55 : 0), sz, hot, sd > 0 ? "left" : "right", 600); if (wt) txt(wt.trim(), x + sd * u * 1.7, y + sz * 0.6, sz * 0.95, hot, sd > 0 ? "left" : "right", 600); } }
+  const [bx, by2] = T(bus.x, bus.z); g.save(); g.translate(bx, by2); g.rotate(bus.th); g.fillStyle = "#59c9ff"; g.strokeStyle = "#fff"; g.lineWidth = DPR; g.beginPath(); g.moveTo(0, -u * 1.8); g.lineTo(u * 1.2, u * 1.3); g.lineTo(-u * 1.2, u * 1.3); g.closePath(); g.fill(); g.stroke(); g.restore(); txt("押すと閉じる", x0 + w - u * 1.5, y0 + h - u * 2, u * 1.7, "#bfe0d2", "right", 600);
 }
 
 // ---------- 入力 ----------
 const bars = {}; const bval = (p, r) => clamp((r.y + r.h - p.y) / (r.h * 0.92) , 0, 1), wAng = (p, L) => Math.atan2(p.x - L.wheel.x, -(p.y - L.wheel.y)) * 180 / Math.PI, pos = e => ({ x: e.clientX * DPR, y: e.clientY * DPR });
 const act = {
-  menu: () => setState("pause"), view: () => { view = (view + 1) % 4; }, rec: recover, door: () => setDoor(!run.open), il: () => { bus.ind = bus.ind < 0 ? 0 : -1; }, ir: () => { bus.ind = bus.ind > 0 ? 0 : 1; },
+  menu: () => setState("pause"), view: () => { view = (view + 1) % 4; }, rec: recover, door: () => setDoor(!run.open), il: () => { bus.ind = bus.ind < 0 ? 0 : -1; choose(bus.ind); }, ir: () => { bus.ind = bus.ind > 0 ? 0 : 1; choose(bus.ind); },
   auto: () => { run.auto = !run.auto; input.thr = input.brk = 0; if (run.auto) bus.rev = false; say(run.auto ? "自動運転: お手本を見る" : "手動運転", ""); }, kneel: () => { if (!run.open) return say("ニーリングはドアを開けている間だけ", ""); bus.knOn = !bus.knOn; airFx(0.4, 1800); },
+  up: () => shift(1), dn: () => shift(-1), map: () => { run.big = !run.big; },
   gear: () => { if (Math.abs(bus.v) > 0.2) return say("止まってから切り替える", "bad"); bus.rev = !bus.rev; },
 };
 HUD.addEventListener("pointerdown", e => {
   e.preventDefault(); if (state !== "run") return; if (au.ctx && au.ctx.state !== "running") au.ctx.resume(); const p = pos(e), L = layout();
+  if (run.big) { run.big = false; return; } if (inR(p, L.map)) { run.big = true; input.thr = 0; return; }
   if (inR(p, L.horn)) { bus.horn = true; bars.horn = e.pointerId; return; }
-  for (const k in act) if (inR(p, L[k], L.u * 0.4)) { act[k](); return; }
+  for (const k in act) if (L[k] && inR(p, L[k], L.u * 0.4)) { act[k](); return; }
   for (const k of ["acc", "brk"]) if (inR(p, L[k], L.u * 0.7)) { bars[k] = e.pointerId; input[k === "acc" ? "thr" : "brk"] = bval(p, L[k]); return; }
   if (Math.hypot(p.x - L.wheel.x, p.y - L.wheel.y) < L.wheel.r * 1.35 && wheel.pid === null) { wheel.pid = e.pointerId; wheel.grab = wAng(p, L) - wheel.angle; }
 }, { passive: false });
@@ -1002,18 +1142,22 @@ HUD.addEventListener("pointermove", e => {
 const pup = e => { const id = e.pointerId; if (id === bars.acc) { bars.acc = null; input.thr = 0; } if (id === bars.brk) { bars.brk = null; input.brk = 0; } if (id === bars.horn) { bars.horn = null; bus.horn = false; } if (id === wheel.pid) wheel.pid = null; };
 addEventListener("pointerup", pup); addEventListener("pointercancel", pup);
 document.addEventListener("touchmove", e => { if (state === "run") e.preventDefault(); }, { passive: false }); document.addEventListener("gesturestart", e => e.preventDefault()); document.addEventListener("contextmenu", e => e.preventDefault());
-addEventListener("keydown", e => { const k = e.key.toLowerCase(); if (state !== "run") { if (state === "pause" && (k === "p" || k === "escape")) setState("run"); return; } if (k.startsWith("arrow") || k === " ") e.preventDefault(); if (e.repeat) return; keys[k] = 1; const m = { " ": "door", q: "il", e: "ir", v: "view", o: "auto", r: "gear", k: "kneel", p: "menu", escape: "menu", n: "rec" }[k]; if (m) act[m](); if (k === "h") bus.horn = true; });
+addEventListener("keydown", e => { const k = e.key.toLowerCase(); if (state !== "run") { if (state === "pause" && (k === "p" || k === "escape")) setState("run"); return; } if (k.startsWith("arrow") || k === " ") e.preventDefault(); if (e.repeat) return; keys[k] = 1; const m = { " ": "door", q: "il", e: "ir", v: "view", o: "auto", r: "gear", k: "kneel", p: "menu", escape: "menu", n: "rec", x: "up", z: "dn", m: "map" }[k]; if (m) act[m](); if (k === "h") bus.horn = true; });
 addEventListener("keyup", e => { const k = e.key.toLowerCase(); keys[k] = 0; if (k === "h") bus.horn = false; });
 const idle = () => { for (const k in keys) keys[k] = 0; for (const k in bars) bars[k] = null; wheel.pid = null; input.thr = input.brk = 0; bus.horn = false; };
-addEventListener("blur", idle); document.addEventListener("visibilitychange", () => { if (document.hidden && state === "run") setState("pause"); });
+addEventListener("blur", idle); document.addEventListener("visibilitychange", () => { if (document.hidden) { if (state === "run") setState("pause"); else if (run) settle(); } });
 
 // ---------- 画面 ----------
-function setState(s) { state = s; idle(); for (const id of ["menu", "pause", "res"]) $(id).classList.toggle("on", id === s); if (s === "pause" || s === "menu") try { speechSynthesis.cancel(); } catch (e) {} if (s === "menu") { fillMenu(); startRun(true); updateCam(0, true); cp.copy(eye); ct.copy(aim); } }
+function setState(s) { if (state === "run" || state === "pause") settle(); if (s === "pause") $("endfree").style.display = run && run.free ? "" : "none"; state = s; idle(); for (const id of ["menu", "pause", "res", "shop"]) $(id).classList.toggle("on", id === s); if (s === "pause" || s === "menu") try { speechSynthesis.cancel(); } catch (e) {} if (s === "menu") { fillMenu(); startRun(true); updateCam(0, true); cp.copy(eye); ct.copy(aim); } }
 function fillMenu() {
   for (const d of document.querySelectorAll(".seg")) { const k = d.dataset.k; d.replaceChildren(...OPTS[k].map(([v, n, note]) => { const b = document.createElement("button"); b.type = "button"; b.textContent = n; if (note) { const s = document.createElement("small"); s.textContent = note; b.append(s); } b.setAttribute("aria-pressed", cfg[k] === v); b.onclick = () => { if (cfg[k] === v) return; cfg[k] = v; save("bus_cfg", cfg); fillMenu(); if (k === "bus") { buildBus(v); drawLed(run.route); applyLook(); } if (k === "tod" || k === "rain" || k === "gfx") applyLook(); }; return b; })); }
+  $("routef").style.display = cfg.game === "free" ? "none" : ""; $("stat").textContent = `所持金 ${yen(ST.yen)}　総走行距離 ${odo().toFixed(1)} km (この車 ${(ST.km[cfg.bus] || 0).toFixed(1)} km)　輸送 ${ST.pax.toLocaleString()} 人`;
+  if (cfg.game === "free") return void ($("best").textContent = ST.best ? `1 回の最高利益 ${yen(ST.best)}` : "お客さんを乗せて、行き先まで運んで稼ぐ。");
   const b = bests()[cfg.route + "_" + cfg.mode]; $("best").textContent = b ? `この条件の自己ベスト ${b} 点` : "時刻表どおりに、やさしく、安全に。";
 }
 $("go").onclick = $("again").onclick = () => { initAudio().catch(e => console.warn(e)); try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) {} setState("run"); startRun(false); };
+function fillShop() { $("purse").textContent = "所持金 " + yen(ST.yen); $("ups").replaceChildren(...UPS.map(([k, n, d, c]) => { const v = up(k), pr = upCost(k, c), b = document.createElement("button"), s = document.createElement("small"); b.type = "button"; b.textContent = `${n}  ${v}/3`; s.textContent = d + "。" + (v >= 3 ? "最大" : yen(pr)); b.append(s); b.disabled = v >= 3 || ST.yen < pr; b.onclick = () => { ST.yen -= pr; ST.up[k] = v + 1; saveST(); fillShop(); }; return b; })); }
+$("toshop").onclick = () => { fillShop(); for (const id of ["menu", "shop"]) $(id).classList.toggle("on", id === "shop"); }; $("shopback").onclick = () => { fillMenu(); for (const id of ["menu", "shop"]) $(id).classList.toggle("on", id === "menu"); }; $("endfree").onclick = freeEnd;
 $("resume").onclick = () => setState("run"); $("quit").onclick = $("tomenu").onclick = () => setState("menu");
 $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "音を出す" : "音を消す"; }; $("voice").onclick = () => { voice = !voice; $("voice").textContent = voice ? "車内放送の声を消す" : "車内放送の声を出す"; };
 if (/github\.io$|^localhost$|^127\./.test(location.hostname)) $("carlink").style.display = "";
@@ -1025,6 +1169,6 @@ function frame(now) {
 }
 (async () => {
   const d = await (await fetch("data.json?v=" + VER)).json(); CARD = d.cars.find(c => c.key === "erga_bus");
-  allStops = ROUTES.flatMap(r => buildPath(r.nodes, false, r.stops).stops);
+  buildFreeStops(); allStops = FS.concat(...ROUTES.map(r => buildPath(r.nodes, false, r.stops).stops));
   buildCity(); buildPeople(); buildCars(); buildRain(); buildBus(cfg.bus); setState("menu"); $("go").disabled = false; $("go").textContent = "発車する"; requestAnimationFrame(frame);
 })().catch(showErr);
