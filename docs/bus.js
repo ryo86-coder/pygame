@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-29b";
+const VER = "2026-12-29c";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -125,13 +125,16 @@ function buildFreeStops() {
   }
 }
 // ---------- お金と記録 (このブラウザに保存) ----------
-let ST = { yen: 0, km: {}, pax: 0, trips: 0, up: {}, best: 0 };
+let ST = { by: {}, yen: 0, km: {}, pax: 0, trips: 0, up: {}, best: 0 };
 try { Object.assign(ST, JSON.parse(localStorage.getItem("bus_stat") || "{}")); } catch (e) {}
+// 車種ごと・モードごとの記録: 売上, 経費 (燃料代と罰金), 距離, 輸送人数, 営業回数
+const recOf = (bus, mode) => { const b = ST.by[bus] || (ST.by[bus] = {}); return b[mode] || (b[mode] = { fare: 0, cost: 0, km: 0, pax: 0, trips: 0 }); };
+const rec = (k, v) => { recOf(cfg.bus, run.free ? "free" : "route")[k] += v; };
 const saveST = () => save("bus_stat", ST), yen = v => (Math.round(v) || 0).toLocaleString() + " 円", odo = () => Object.values(ST.km).reduce((a, b) => a + b, 0);
 const UPS = [["power", "パワーアップ", "加速が 1 段ごとに 12% 強く", 6000], ["susp", "やわらかサスペンション", "乗り心地が下がりにくい", 5000], ["door", "すばやい乗り降り", "乗り降りの時間が短く", 4000], ["ad", "広告ラッピング", "運賃収入が 1 段ごとに 10% 増える", 8000], ["seat", "座席の改良", "待っているお客さんが増える", 7000]];
 const up = k => ST.up[k] || 0, upCost = (k, c) => c * (up(k) + 1) * (up(k) + 1);
 const FUEL = { diesel: 150, dmt: 150, ev: 30, fc: 1650 };   // 1 L / 1 kWh / 1 kg の値段 (目安)
-function earn(v, why) { if (!run || run.demo) return; if (run.auto) v *= 0.5; v = Math.round(v / 10) * 10; run.fare += v; ST.yen += v; if (why) say(why + " +" + yen(v), "good"); }
+function earn(v, why) { if (!run || run.demo) return; if (run.auto) v *= 0.5; v = Math.round(v / 10) * 10; run.fare += v; ST.yen += v; rec("fare", v); if (why) say(why + " +" + yen(v), "good"); }
 
 // ---------- 設定 ----------
 // 車両: ディーゼルは data.json の ERGA のトルクカーブ・ギア比、EV と燃料電池はモーターの力 (低速は一定の力、上は出力で頭打ち)
@@ -693,7 +696,7 @@ function placeBus(s) {
 }
 const mass = () => BT.empty + (run ? run.onb.length : 0) * MPAX;
 const ding = (k, sec) => { if ((run.cd[k] || 0) > run.t) return false; run.cd[k] = run.t + sec; return true; };
-function lose(kind, pts, text, sec) { if (run.over || !ding(text, sec || 4)) return; run[kind] = Math.max(0, run[kind] - pts); run.bad = true; if (!run.demo) { let m = ""; if (run.free && kind === "safe") { const v = pts * 50; run.fine += v; ST.yen = Math.max(0, ST.yen - v); m = " −" + yen(v); } say(text + m, "bad"); run.log.push(text); } }
+function lose(kind, pts, text, sec) { if (run.over || !ding(text, sec || 4)) return; run[kind] = Math.max(0, run[kind] - pts); run.bad = true; if (!run.demo) { let m = ""; if (run.free && kind === "safe") { const v = pts * 50; run.fine += v; rec("cost", v); ST.yen = Math.max(0, ST.yen - v); m = " −" + yen(v); } say(text + m, "bad"); run.log.push(text); } }
 
 // ----- 乗り降り -----
 function freeSeat() { for (let i = 0; i < SEATS.length; i++) if (!run.onb.some(p => p.seat === i) && Math.random() < 0.5) return i; return SEATS.findIndex((_, i) => !run.onb.some(p => p.seat === i)); }
@@ -723,7 +726,7 @@ function stepStops(dt) {
     // 降りる人: 前ドアから (運賃を払う)
     const q = run.onb.filter(p => offHere(p) && !p.exit), k = (1 - 0.3 * bus.kn) * (1 - 0.15 * up("door"));
     run.aT -= dt; if (q.length && run.aT <= 0) { const p = q.sort((a, b) => b.z * -1 - a.z * -1)[0]; p.exit = true; p.sit = false; const y = p.y > 0.55 ? 0.6 : 0.38; p.y = y; p.wp = [[-p.z, 0, y], [5.9, 0, 0.38], [DF, -0.35, 0.38]]; run.aT = (p.old ? 2.2 : 1.1) * k; }
-    for (const p of run.onb.slice()) if (p.exit && !p.wp.length) { run.onb.splice(run.onb.indexOf(p), 1); run.carried++; earn(fareOf(p)); if (!run.demo) ST.pax++; blip(); const [x, z] = local(DF, -1.15); Object.assign(p, { inBus: false, x, z, y: 0.15, seat: -1, exit: false, away: 1 }); const [ax, az] = local(DF + 0.6, -2.4), o = 9 + Math.random() * 14, dn = Math.random() < 0.6 ? 1 : -1; p.route = [[ax, az], [ax + st.d[0] * o * dn, az + st.d[1] * o * dn]]; }
+    for (const p of run.onb.slice()) if (p.exit && !p.wp.length) { run.onb.splice(run.onb.indexOf(p), 1); run.carried++; earn(fareOf(p)); if (!run.demo) { ST.pax++; rec("pax", 1); } blip(); const [x, z] = local(DF, -1.15); Object.assign(p, { inBus: false, x, z, y: 0.15, seat: -1, exit: false, away: 1 }); const [ax, az] = local(DF + 0.6, -2.4), o = 9 + Math.random() * 14, dn = Math.random() < 0.6 ? 1 : -1; p.route = [[ax, az], [ax + st.d[0] * o * dn, az + st.d[1] * o * dn]]; }
     // 乗る人: 中ドアから
     run.bT -= dt; if (st.wait.length && run.bT <= 0 && run.onb.length < CAP) { const [x, z] = local(2.7, -1.75), p = st.wait[0]; if (!p.go) p.go = 1; const [dx, dz] = local(2.7, -1.2); if (p.go === 1) { if (walkTo(p, x, z, dt * 1.5)) p.go = 2; } else if (walkTo(p, dx, dz, dt)) { st.wait.shift(); seatIn(p); blip(); run.bT = (p.old ? 1.4 : 0.35) * k; } }
     const full = run.onb.length >= CAP; if (full && st.wait.length && ding("full", 20)) say("満員です", ""); const done = (!st.wait.length || (full && !(st.wait[0].go))) && !run.onb.some(offHere);
@@ -773,10 +776,10 @@ function setDoor(o) {
   } else { if (run.open) { run.open = false; bus.knOn = false; airFx(0.35); doorFx(false); } }
 }
 function settle() {   // 燃料代と走行距離を記録する
-  if (!run || run.demo) return; const km = run.dist / 1000 - (run.kmS || 0), fu = run.used * FUEL[cfg.bus] - (run.fuS || 0); run.kmS = run.dist / 1000; run.fuS = run.used * FUEL[cfg.bus]; ST.km[cfg.bus] = (ST.km[cfg.bus] || 0) + km; ST.yen = Math.max(0, ST.yen - fu); saveST();
+  if (!run || run.demo) return; const km = run.dist / 1000 - (run.kmS || 0), fu = run.used * FUEL[cfg.bus] - (run.fuS || 0); run.kmS = run.dist / 1000; run.fuS = run.used * FUEL[cfg.bus]; ST.km[cfg.bus] = (ST.km[cfg.bus] || 0) + km; ST.yen = Math.max(0, ST.yen - fu); rec("km", km); rec("cost", fu); saveST();
 }
 function freeEnd() {
-  settle(); ST.trips++; const cost = run.used * FUEL[cfg.bus], pr = run.fare - cost - run.fine, nb = pr > ST.best; if (nb) ST.best = Math.round(pr); saveST(); run.over = true;
+  settle(); ST.trips++; rec("trips", 1); const cost = run.used * FUEL[cfg.bus], pr = run.fare - cost - run.fine, nb = pr > ST.best; if (nb) ST.best = Math.round(pr); saveST(); run.over = true;
   $("rk").textContent = "￥"; $("rt").textContent = "利益 " + yen(pr) + (nb ? "  自己ベスト" : ""); $("rs").textContent = `フリーモード・${BT.name}　輸送 ${run.carried} 人　営業 ${Math.floor(run.t / 60)} 分　走行 ${(run.dist / 1000).toFixed(1)} km`;
   const mx = Math.max(run.fare, cost, run.fine, 1); $("rb").innerHTML = [["売上", run.fare], ["燃料代", cost], ["罰金", run.fine]].map(([n, v]) => `<div class="bar"><span>${n}</span><i style="--w:${v / mx * 100}%"></i><span>${yen(v)}</span></div>`).join("");
   $("rl").textContent = `所持金 ${yen(ST.yen)}　総走行距離 ${odo().toFixed(1)} km`; setState("res");
@@ -784,17 +787,17 @@ function freeEnd() {
 function finish() {
   run.over = true; if (run.demo) { setTimeout(() => state === "menu" && startRun(true), 1500); return; }
   announce("終点です。ご乗車ありがとうございました。");
-  setTimeout(() => {
+  {   // 記録はすぐに付け、結果の画面は少し後に出す
     const r = run.res, S = r.length ? r.reduce((a, q) => a + q.pos / 70 * 100, 0) / r.length : 0, Ti = r.length ? r.reduce((a, q) => a + q.time / 30 * 100, 0) / r.length : 0, tot = Math.round(S * 0.25 + Ti * 0.2 + run.comfort * 0.3 + run.safe * 0.25);
     const rk = tot >= 92 ? "S" : tot >= 80 ? "A" : tot >= 65 ? "B" : "C", b = bests(), k = cfg.route + "_" + cfg.mode, nb = !run.usedAuto && !(b[k] >= tot); if (nb) { b[k] = tot; save("bus_best", b); }
     $("rk").textContent = rk; $("rt").textContent = tot + " 点" + (nb ? "  自己ベスト" : ""); const km = run.dist / 1000, bt = BT, eff = cfg.bus === "ev" ? `${(km / Math.max(run.used, 0.01)).toFixed(2)} km/kWh` : cfg.bus === "fc" ? `${(km / Math.max(run.used, 0.001)).toFixed(1)} km/kg` : `${(km / Math.max(run.used, 0.01)).toFixed(2)} km/L`;
     $("rs").textContent = `${run.route.name}・${bt.name}　輸送 ${run.carried} 人` + (run.usedAuto ? "　(自動運転あり)" : "");
     $("rb").innerHTML = [["停車位置", S], ["定時運行", Ti], ["乗り心地", run.comfort], ["安全運転", run.safe]].map(([n, v]) => `<div class="bar"><span>${n}</span><i style="--w:${Math.round(v)}%"></i><span>${Math.round(v)}</span></div>`).join("");
     const cnt = {}; run.log.forEach(l => cnt[l] = (cnt[l] || 0) + 1);
-    settle(); ST.trips++; earn(tot * 10); saveST();
+    settle(); ST.trips++; rec("trips", 1); earn(tot * 10); saveST();
     $("rl").textContent = `売上 ${yen(run.fare)} (採点の手当 ${yen(tot * 10 * (run.auto ? 0.5 : 1))} を含む)、所持金 ${yen(ST.yen)}。走行 ${km.toFixed(1)} km、${eff}` + (run.regen > 0.01 ? `、回生 ${run.regen.toFixed(2)} kWh` : "") + "。" + (Object.keys(cnt).length ? "減点: " + Object.entries(cnt).map(([a, n]) => a + (n > 1 ? ` ×${n}` : "")).join("、") : "減点なし。");
-    setState("res");
-  }, 2200);
+    const R = run; setTimeout(() => { if (run === R && state !== "menu") setState("res"); }, 2200);
+  }
 }
 
 // ----- 横断歩道の歩行者 -----
@@ -1148,7 +1151,7 @@ const idle = () => { for (const k in keys) keys[k] = 0; for (const k in bars) ba
 addEventListener("blur", idle); document.addEventListener("visibilitychange", () => { if (document.hidden) { if (state === "run") setState("pause"); else if (run) settle(); } });
 
 // ---------- 画面 ----------
-function setState(s) { if (state === "run" || state === "pause") settle(); if (s === "pause") $("endfree").style.display = run && run.free ? "" : "none"; state = s; idle(); for (const id of ["menu", "pause", "res", "shop"]) $(id).classList.toggle("on", id === s); if (s === "pause" || s === "menu") try { speechSynthesis.cancel(); } catch (e) {} if (s === "menu") { fillMenu(); startRun(true); updateCam(0, true); cp.copy(eye); ct.copy(aim); } }
+function setState(s) { if (state === "run" || state === "pause") settle(); if (s === "pause") $("endfree").style.display = run && run.free ? "" : "none"; state = s; idle(); for (const id of ["menu", "pause", "res", "shop", "recs"]) $(id).classList.toggle("on", id === s); if (s === "pause" || s === "menu") try { speechSynthesis.cancel(); } catch (e) {} if (s === "menu") { fillMenu(); startRun(true); updateCam(0, true); cp.copy(eye); ct.copy(aim); } }
 function fillMenu() {
   for (const d of document.querySelectorAll(".seg")) { const k = d.dataset.k; d.replaceChildren(...OPTS[k].map(([v, n, note]) => { const b = document.createElement("button"); b.type = "button"; b.textContent = n; if (note) { const s = document.createElement("small"); s.textContent = note; b.append(s); } b.setAttribute("aria-pressed", cfg[k] === v); b.onclick = () => { if (cfg[k] === v) return; cfg[k] = v; save("bus_cfg", cfg); fillMenu(); if (k === "bus") { buildBus(v); drawLed(run.route); applyLook(); } if (k === "tod" || k === "rain" || k === "gfx") applyLook(); }; return b; })); }
   $("routef").style.display = cfg.game === "free" ? "none" : ""; $("stat").textContent = `所持金 ${yen(ST.yen)}　総走行距離 ${odo().toFixed(1)} km (この車 ${(ST.km[cfg.bus] || 0).toFixed(1)} km)　輸送 ${ST.pax.toLocaleString()} 人`;
@@ -1157,6 +1160,16 @@ function fillMenu() {
 }
 $("go").onclick = $("again").onclick = () => { initAudio().catch(e => console.warn(e)); try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (e) {} setState("run"); startRun(false); };
 function fillShop() { $("purse").textContent = "所持金 " + yen(ST.yen); $("ups").replaceChildren(...UPS.map(([k, n, d, c]) => { const v = up(k), pr = upCost(k, c), b = document.createElement("button"), s = document.createElement("small"); b.type = "button"; b.textContent = `${n}  ${v}/3`; s.textContent = d + "。" + (v >= 3 ? "最大" : yen(pr)); b.append(s); b.disabled = v >= 3 || ST.yen < pr; b.onclick = () => { ST.yen -= pr; ST.up[k] = v + 1; saveST(); fillShop(); }; return b; })); }
+function fillRecs() {
+  const cols = [["売上", o => yen(o.fare)], ["利益", o => yen(o.fare - o.cost)], ["走行距離", o => o.km.toFixed(1) + " km"], ["輸送", o => o.pax.toLocaleString() + " 人"], ["営業", o => o.trips + " 回"]];
+  const add = (a, b) => { const o = {}; for (const k of ["fare", "cost", "km", "pax", "trips"]) o[k] = a[k] + b[k]; return o; }, zero = { fare: 0, cost: 0, km: 0, pax: 0, trips: 0 };
+  const get = (b, m) => Object.assign({}, zero, ST.by[b] && ST.by[b][m]), row = (n, o, c) => `<tr class="${c || ""}"><th scope="row">${n}</th>${cols.map(q => `<td>${q[1](o)}</td>`).join("")}</tr>`;
+  let all = [zero, zero], old = 0, h = ""; const grp = (n, a, b, km) => { const t = add(a, b); t.km = Math.max(t.km, km); return row(n, t, "tot") + row("路線", a) + row("フリー", b); };
+  for (const k in BUSES) { const a = get(k, "route"), b = get(k, "free"), km = ST.km[k] || 0; all = [add(all[0], a), add(all[1], b)]; if (km - a.km - b.km > 0.05) old += km - a.km - b.km; h += grp(BUSES[k].name, a, b, km); }
+  $("rectab").innerHTML = `<thead><tr><th scope="col">車種</th>${cols.map(q => `<th scope="col">${q[0]}</th>`).join("")}</tr></thead><tbody>${h}${grp("全車合計", all[0], all[1], odo())}</tbody>`;
+  $("recnote").textContent = "利益は売上から燃料代と罰金を引いた額。" + (old ? `車種の合計距離には、モード別の記録を始める前の ${old.toFixed(1)} km を含む。` : "");
+}
+$("torecs").onclick = () => { fillRecs(); for (const id of ["menu", "recs"]) $(id).classList.toggle("on", id === "recs"); }; $("recback").onclick = () => { for (const id of ["menu", "recs"]) $(id).classList.toggle("on", id === "menu"); };
 $("toshop").onclick = () => { fillShop(); for (const id of ["menu", "shop"]) $(id).classList.toggle("on", id === "shop"); }; $("shopback").onclick = () => { fillMenu(); for (const id of ["menu", "shop"]) $(id).classList.toggle("on", id === "menu"); }; $("endfree").onclick = freeEnd;
 $("resume").onclick = () => setState("run"); $("quit").onclick = $("tomenu").onclick = () => setState("menu");
 $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "音を出す" : "音を消す"; }; $("voice").onclick = () => { voice = !voice; $("voice").textContent = voice ? "車内放送の声を消す" : "車内放送の声を出す"; };

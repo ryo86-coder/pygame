@@ -33,14 +33,15 @@ legend{font-size:13px;font-weight:700;padding:0 0 5px;color:#ffd34d}
 button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #ffd34d;outline-offset:2px}
 details{margin-top:10px;font-size:14px;line-height:1.6;color:#e4f1eb}summary{min-height:32px;cursor:pointer;font-weight:700}
 details ul{margin:0;padding-left:1.2em}a{color:#ffd34d}
-#res,#pause,#shop{background:rgba(6,24,19,.88)}
-#res .card,#pause .card,#shop .card{margin:auto;max-width:620px}
+#res,#pause,#shop,#recs{background:rgba(6,24,19,.88)}
+#res .card,#pause .card,#shop .card,#recs .card{margin:auto;max-width:620px}
 @media (min-width:640px) and (max-height:560px){#menu{background:linear-gradient(90deg,rgba(9,38,30,.94) 0,rgba(9,38,30,.88) 600px,rgba(9,38,30,.1) 760px)}#menu .card{max-width:600px;display:grid;grid-template-columns:1fr 1fr;gap:0 18px;margin:0}#menu .card>h1,#menu .card>p,#menu .card>.go,#menu .card>details,#menu .wide{grid-column:1/-1}h1{font-size:26px}p{margin-bottom:8px}}
 .rank{display:flex;gap:18px;align-items:center;margin-bottom:10px}
 .rank b{font-size:84px;line-height:1;color:#ffb800}
 .bar{display:grid;grid-template-columns:6.5em 1fr 5.5em;gap:10px;align-items:center;font-size:15px;margin:5px 0}
 .bar i{display:block;height:12px;border-radius:6px;background:rgba(255,255,255,.16);overflow:hidden}.bar i::before{content:"";display:block;height:100%;width:var(--w);background:#ffb800}
 .bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.tw{overflow-x:auto;touch-action:pan-x pan-y;margin-bottom:10px}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}th,td{padding:6px 8px;text-align:right;font-variant-numeric:tabular-nums}th:first-child{text-align:left;font-weight:400;padding-left:18px;position:sticky;left:0;background:#0b2a21}thead th{color:#ffd34d;font-size:13px}.tot th:first-child,.tot td{font-weight:700;border-top:1px solid rgba(255,255,255,.25)}.tot th:first-child{padding-left:4px}
 #rl{font-size:14px;line-height:1.6;color:#d5e8df;margin:10px 0}
 #err{position:fixed;left:10px;right:10px;bottom:10px;background:#a11;padding:8px 12px;border-radius:8px;font-size:13px;display:none}
 </style>
@@ -58,6 +59,7 @@ details ul{margin:0;padding-left:1.2em}a{color:#ffd34d}
   <fieldset><legend>時間帯</legend><div class="seg" data-k="tod"></div></fieldset>
   <fieldset><legend>天気 / 画質</legend><div style="display:flex;gap:14px"><div class="seg" data-k="rain" style="flex:1"></div><div class="seg" data-k="gfx" style="flex:1"></div></div></fieldset>
   <button class="go" id="go" disabled>読み込み中…</button>
+  <button class="go sub" id="torecs" style="position:static;box-shadow:none">車種ごとの記録</button>
   <button class="go sub" id="toshop" style="position:static;box-shadow:none">営業所 (バスの改良)</button>
   <details><summary>操作と採点</summary><ul>
     <li>左のハンドルを指で回す。右の縦バーがアクセル (右) とブレーキ (左)。</li>
@@ -76,10 +78,11 @@ details ul{margin:0;padding-left:1.2em}a{color:#ffd34d}
   <p id="carlink" style="display:none;margin-top:8px"><a href="index.html">車のシミュレーターへ</a></p>
 </div></div>
 <div id="pause" class="scr"><div class="card" style="max-width:360px"><h1>一時停止</h1><button class="go" id="resume">続ける</button><button class="go sub" id="endfree">営業を終えて精算</button><button class="go sub" id="mute">音を消す</button><button class="go sub" id="voice">車内放送の声を消す</button><button class="go sub" id="quit">運行をやめる</button></div></div>
+<div id="recs" class="scr"><div class="card"><h1>車種ごとの記録</h1><p id="recnote"></p><div class="tw"><table id="rectab"></table></div><button class="go" id="recback">戻る</button></div></div>
 <div id="shop" class="scr"><div class="card"><h1>営業所</h1><p id="purse"></p><div id="ups"></div><button class="go" id="shopback">戻る</button></div></div>
 <div id="res" class="scr"><div class="card"><div class="rank"><b id="rk">A</b><div><h1 id="rt">運行終了</h1><p id="rs" style="margin:0"></p></div></div><div id="rb"></div><div id="rl"></div><button class="go" id="again">もう一度</button><button class="go sub" id="tomenu">メニューへ</button></div></div>
 <div id="err" role="alert"></div>
 <script src="lib/three.min.js"></script>
-<script src="bus.js?v=2026-12-29b"></script>
+<script src="bus.js?v=2026-12-29c"></script>
 </body>
 </html>
