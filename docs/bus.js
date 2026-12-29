@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-29d";
+const VER = "2026-12-29e";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -13,11 +13,15 @@ let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 214748364
 const pick = a => a[Math.floor(rnd() * a.length)];
 
 // ---------- 街の形: 碁盤の目。外周の四隅だけ大きなカーブ ----------
-const X = [0, 250, 520, 780, 2100], Z = [0, 250, 520, 760];
+const X = [0, 250, 520, 780, 2100], Z = [0, 250, 520, 760, 1010, 1260], JM = 5;
 const HW = 4.6, LANE = 2.2, RC = 8.5, RBIG = 60, RH = 110;   // 道の半幅 / 車線の中心 / 縁石の角の丸み / 外周カーブの半径
 const LINE = 15, XW0 = 9.6, XW1 = 13.2;            // 交差点の中心から停止線 / 横断歩道まで
-const nodeAt = (i, j) => (i >= 0 && i < 4 && j >= 0 && j < 4) || (i === 4 && (j === 1 || j === 2));   // i = 4 は高速道路の先の空港
-const isCorner = (i, j) => i === 4 || ((i === 0 || i === 3) && (j === 0 || j === 3)), cornerR = i => i === 4 ? RH : RBIG;
+// 大通り (片側 2 車線): 南北の中央通り X[2] と、東西の南大通り Z[3]。HA = 半幅、LA = 歩道側の車線、LI = 中央側の車線
+const AX = 2, AZ = 3, HA = 7.8, LA = 5.4, LI = 2.1;
+const hwI = i => i === AX ? HA : HW, hwJ = j => j === AZ ? HA : HW;                          // 南北の道 i / 東西の道 j の半幅
+const hwD = (d, i, j) => Math.abs(d[0]) > 0.5 ? hwJ(j) : hwI(i), offD = (d, i, j) => (Math.abs(d[0]) > 0.5 ? hwI(i) : hwJ(j)) - HW;   // 向き d で走る道の半幅 / 交わる道が広い分、停止線を下げる量
+const nodeAt = (i, j) => (i >= 0 && i < 4 && j >= 0 && j <= JM) || (i === 4 && (j === 1 || j === 2));   // i = 4 は高速道路の先の空港
+const isCorner = (i, j) => i === 4 || ((i === 0 || i === 3) && (j === 0 || j === JM)), cornerR = i => i === 4 ? RH : RBIG;
 const HX0 = 900, HX1 = 1750, GATE = 870;           // 高速道路の区間 (制限 80 km/h) と料金所の位置
 const limAt = (x, z) => x > HX0 && x < HX1 ? 80 : 40;
 function sdRR(px, pz, x0, z0, x1, z1, r) {         // 角丸四角形までの距離 (内側は負)。r = [左上, 右上, 右下, 左下]
@@ -27,12 +31,12 @@ function sdRR(px, pz, x0, z0, x1, z1, r) {         // 角丸四角形までの�
   return Math.min(Math.max(qx, qz), 0) + Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) - rr;
 }
 const BLOCKS = [];
-for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+for (let i = 0; i < 3; i++) for (let j = 0; j < JM; j++) {
   const big = RBIG - HW;
-  BLOCKS.push({ i, j, x0: X[i] + HW, x1: X[i + 1] - HW, z0: Z[j] + HW, z1: Z[j + 1] - HW,
-    r: [i === 0 && j === 0 ? big : RC, i === 2 && j === 0 ? big : RC, i === 2 && j === 2 ? big : RC, i === 0 && j === 2 ? big : RC] });
+  BLOCKS.push({ i, j, x0: X[i] + hwI(i), x1: X[i + 1] - hwI(i + 1), z0: Z[j] + hwJ(j), z1: Z[j + 1] - hwJ(j + 1),
+    r: [i === 0 && j === 0 ? big : RC, i === 2 && j === 0 ? big : RC, i === 2 && j === JM - 1 ? big : RC, i === 0 && j === JM - 1 ? big : RC] });
 }
-const OUT = { x0: X[0] - HW, x1: X[3] + HW, z0: Z[0] - HW, z1: Z[3] + HW, r: [RBIG + HW, RBIG + HW, RBIG + HW, RBIG + HW] };
+const OUT = { x0: X[0] - HW, x1: X[3] + HW, z0: Z[0] - HW, z1: Z[JM] + HW, r: [RBIG + HW, RBIG + HW, RBIG + HW, RBIG + HW] };
 BLOCKS.push({ i: 3, j: 1, x0: X[3] + HW, x1: X[4] - HW, z0: Z[1] + HW, z1: Z[2] - HW, r: [RC, RH - HW, RH - HW, RC] });
 const HR = { x0: X[3] - HW, x1: X[4] + HW, z0: Z[1] - HW, z1: Z[2] + HW, r: [1, RH + HW, RH + HW, 1] };
 const sdB = (b, x, z) => sdRR(x, z, b.x0, b.z0, b.x1, b.z1, b.r);
@@ -52,21 +56,28 @@ function sig(i, j, axis) { const p = phase(i, j, axis); return p < 16 ? "g" : p 
 // ---------- 車線の経路: 交差点を順に並べると、車線の中心を通る道筋を作る ----------
 const STEP = 0.5;
 let PULL = 0.75;
-function buildPath(nodes, closed, stops) {
+function buildPath(nodes, closed, stops, inner) {
   const n = nodes.length, P = nodes.map(([i, j]) => [X[i], Z[j]]), raw = [];
   const dir = k => { const a = P[k % n], b = P[(k + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
   const left = d => [d[1], -d[0]], push = (x, z) => raw.push([x, z]), sigs = [], turns = [];
-  if (!closed) { const d = dir(0), l = left(d); push(P[0][0] + l[0] * LANE, P[0][1] + l[1] * LANE); }
+  // 大通りでは、右折の手前で中央側の車線へ移る。inner = ほかの車のうち、中央側を走るもの
+  const E = closed ? n : n - 1, wide = [], turnK = [], la = [], lb = [], crs = (a, b) => a[0] * b[1] - a[1] * b[0];
+  for (let e = 0; e < E; e++) { wide[e] = hwD(dir(e), ...nodes[e]) > HW; const c = !closed && e === E - 1 ? 0 : crs(dir(e), dir((e + 1) % n)); turnK[e] = c > 0.5 ? 1 : c < -0.5 ? -1 : 0; lb[e] = !wide[e] ? LANE : turnK[e] === 1 || (inner && turnK[e] === 0) ? LI : LA; }
+  for (let e = 0; e < E; e++) { const q = closed ? (e - 1 + n) % n : e - 1; la[e] = !wide[e] ? LANE : q >= 0 && wide[q] && turnK[q] === 0 ? lb[q] : LA; }
+  const change = e => { if (la[e] === lb[e]) return; const d = dir(e), l = left(d), b = P[(e + 1) % n], a = P[e], len = Math.hypot(b[0] - a[0], b[1] - a[1]); let d0 = 98, d1 = 50; for (const st of stops || []) if (st.e === e) { const m = (1 - st.t) * len; if (m < 125) { d0 = Math.min(98, m - 2); d1 = Math.max(24, d0 - 46); } }
+    for (let q = 0; q <= 12; q++) { const u = q / 12, w = lerp(la[e], lb[e], smooth(u)), dd = lerp(d0, d1, u); push(b[0] - d[0] * dd + l[0] * w, b[1] - d[1] * dd + l[1] * w); } };
+  if (!closed) { const d = dir(0), l = left(d); push(P[0][0] + l[0] * la[0], P[0][1] + l[1] * la[0]); }
   for (let k = closed ? 0 : 1; k < (closed ? n : n - 1); k++) {
     const d1 = dir((k - 1 + n) % n), d2 = dir(k), l1 = left(d1), l2 = left(d2), p = P[k], [ni, nj] = nodes[k], cr = d1[0] * d2[1] - d1[1] * d2[0];
+    change((k - 1 + n) % n); const L1 = lb[(k - 1 + n) % n], L2 = la[k % n], of = offD(d1, ni, nj);
     const corner = isCorner(ni, nj), turn = cr > 0.5 ? 1 : cr < -0.5 ? -1 : 0;   // 1 = 右折
-    if (!corner) sigs.push({ i: ni, j: nj, axis: Math.abs(d1[0]) > 0.5 ? 1 : 0, turn, d1, d2, p, pt: [p[0] - d1[0] * LINE + l1[0] * LANE, p[1] - d1[1] * LINE + l1[1] * LANE] });
-    if (!turn) { push(p[0] + l1[0] * LANE, p[1] + l1[1] * LANE); continue; }
-    const q = [p[0] + (l1[0] + l2[0]) * LANE, p[1] + (l1[1] + l2[1]) * LANE], r = corner ? cornerR(ni) + turn * LANE : turn < 0 ? 12 : 13;
+    if (!corner) sigs.push({ i: ni, j: nj, axis: Math.abs(d1[0]) > 0.5 ? 1 : 0, turn, d1, d2, p, w1: hwD(d1, ni, nj), w2: hwD(d2, ni, nj), o2: offD(d2, ni, nj), pt: [p[0] - d1[0] * (LINE + of) + l1[0] * L1, p[1] - d1[1] * (LINE + of) + l1[1] * L1] });
+    if (!turn) { push(p[0] + l1[0] * L1, p[1] + l1[1] * L1); continue; }
+    const q = [p[0] + l1[0] * L1 + l2[0] * L2, p[1] + l1[1] * L1 + l2[1] * L2], r = corner ? cornerR(ni) + turn * LANE : turn < 0 ? 12 : 13;
     const c = [q[0] - d1[0] * r + d2[0] * r, q[1] - d1[1] * r + d2[1] * r], m = Math.ceil(r * 1.6 / 0.8);
     for (let a = 0; a <= m; a++) { const t = a / m * Math.PI / 2; push(c[0] - d2[0] * r * Math.cos(t) + d1[0] * r * Math.sin(t), c[1] - d2[1] * r * Math.cos(t) + d1[1] * r * Math.sin(t)); }
   }
-  if (closed) raw.push(raw[0].slice()); else { const d = dir(n - 2), l = left(d); push(P[n - 1][0] + l[0] * LANE, P[n - 1][1] + l[1] * LANE); }
+  if (closed) raw.push(raw[0].slice()); else { const d = dir(n - 2), l = left(d); push(P[n - 1][0] + l[0] * lb[n - 2], P[n - 1][1] + l[1] * lb[n - 2]); }
   // 0.5 m おきに並べ直す
   const pts = []; let rest = 0;
   for (let k = 0; k + 1 < raw.length; k++) {
@@ -82,8 +93,8 @@ function buildPath(nodes, closed, stops) {
   for (const s of sigs) s.s = near(s.pt[0], s.pt[1]);
   // 停留所: 車線を縁石側に寄せる
   for (const st of stops || []) {
-    const d = dir(st.e), l = left(d), a = P[st.e], b = P[st.e + 1];
-    const x = lerp(a[0], b[0], st.t) + l[0] * HW, z = lerp(a[1], b[1], st.t) + l[1] * HW;
+    const d = dir(st.e), l = left(d), a = P[st.e], b = P[st.e + 1], hw = hwD(d, ...nodes[st.e]);
+    const x = lerp(a[0], b[0], st.t) + l[0] * hw, z = lerp(a[1], b[1], st.t) + l[1] * hw;
     path.stops.push({ name: st.name, yomi: st.yomi || st.name, x, z, d, l, th: Math.atan2(d[0], -d[1]), s: near(x, z) });
   }
   const pull = new Float32Array(pts.length);
@@ -118,7 +129,13 @@ const ROUTES = [
   { key: "south", name: "桜31 団地線", note: "停留所 8・約9分", dest: "桜台駅南口", num: "桜31",
     nodes: [[1, 1], [1, 2], [1, 3], [2, 3], [3, 3], [3, 2], [3, 1], [2, 1], [1, 1]],
     stops: [["さくら公園", "さくらこうえん", 0, 0.5], ["団地北", "だんちきた", 1, 0.45], ["若葉団地", "わかばだんち", 2, 0.5], ["南町", "みなみちょう", 3, 0.45], ["南東町", "みなみひがしちょう", 4, 0.6], ["東町三丁目", "ひがしまちさんちょうめ", 5, 0.45], ["駅東口", "えきひがしぐち", 6, 0.5], ["桜台駅南口", "さくらだいえきみなみぐち", 7, 0.5]] },
-  { key: "air", name: "空港1 空港連絡", note: "停留所 3・高速・約5分", dest: "みなと空港", num: "空港1",
+  { key: "ave", name: "桜40 中央大通り線", note: "停留所 6・約7分", dest: "みなみ浜", num: "桜40",
+    nodes: [[2, 0], [2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [1, 5]],
+    stops: [["病院通り", "びょういんどおり", 0, 0.75], ["中央商店街", "ちゅうおうしょうてんがい", 1, 0.52], ["中町", "なかまち", 2, 0.5], ["南大通り", "みなみおおどおり", 3, 0.5], ["総合体育館", "そうごうたいいくかん", 4, 0.5], ["みなみ浜", "みなみはま", 5, 0.5]] },
+  { key: "mall", name: "桜50 南大通り線", note: "停留所 7・約9分", dest: "総合体育館前", num: "桜50",
+    nodes: [[0, 2], [0, 3], [1, 3], [2, 3], [3, 3], [3, 4], [3, 5], [2, 5], [2, 4], [2, 3]],
+    stops: [["桜台小学校", "さくらだいしょうがっこう", 0, 0.3], ["みなみモール", "みなみモール", 2, 0.45], ["南町", "みなみちょう", 3, 0.5], ["青葉台", "あおばだい", 4, 0.5], ["みなみ団地", "みなみだんち", 5, 0.42], ["海岸通り", "かいがんどおり", 6, 0.55], ["総合体育館前", "そうごうたいいくかんまえ", 7, 0.5]] },
+  { key: "air", name: "空港1 空港連絡", note: "停留所 3・高速・約4分", dest: "みなと空港", num: "空港1",
     nodes: [[1, 1], [2, 1], [3, 1], [4, 1], [4, 2]], stops: [["桜台駅前", "さくらだいえきまえ", 0, 0.5], ["駅東口", "えきひがしぐち", 1, 0.5], ["みなと空港", "みなとくうこう", 2, 0.833]] },
   { key: "air2", name: "空港2 市内行き", note: "停留所 4・高速・約6分", dest: "桜台駅南口", num: "空港2",
     nodes: [[4, 2], [3, 2], [2, 2], [2, 1], [1, 1]], stops: [["みなと空港", "みなとくうこう", 0, 0.167], ["市役所前", "しやくしょまえ", 1, 0.5], ["図書館前", "としょかんまえ", 2, 0.5], ["桜台駅南口", "さくらだいえきみなみぐち", 3, 0.5]] },
@@ -128,9 +145,9 @@ for (const r of ROUTES) r.stops = r.stops.map(([name, yomi, e, t]) => ({ name, y
 // フリーモードの停留所: すべての道の両側に 1 つずつ。名前は路線の停留所と同じ
 const FS = [];
 function buildFreeStops() {
-  const dn = {}, un = {}, extra = [["市場前", "いちばまえ"], ["神社前", "じんじゃまえ"], ["郵便局前", "ゆうびんきょくまえ"], ["中町", "なかまち"], ["西町", "にしまち"], ["緑が丘", "みどりがおか"], ["体育館前", "たいいくかんまえ"], ["東公園", "ひがしこうえん"]];
+  const dn = {}, un = {}, extra = [["市場前", "いちばまえ"], ["神社前", "じんじゃまえ"], ["郵便局前", "ゆうびんきょくまえ"], ["中町", "なかまち"], ["西町", "にしまち"], ["緑が丘", "みどりがおか"], ["体育館前", "たいいくかんまえ"], ["東公園", "ひがしこうえん"], ["南台", "みなみだい"], ["つばき通り", "つばきどおり"], ["南中学校", "みなみちゅうがっこう"], ["あじさい公園", "あじさいこうえん"], ["浜町", "はまちょう"], ["灯台前", "とうだいまえ"], ["ひまわり通り", "ひまわりどおり"], ["南図書館", "みなみとしょかん"], ["かもめ橋", "かもめばし"], ["旭町", "あさひちょう"], ["栄町", "さかえちょう"], ["泉町", "いずみちょう"]];
   const K = (a, b) => a + ">" + b; for (const r of ROUTES) for (const st of r.stops) { const a = r.nodes[st.e], b = r.nodes[st.e + 1]; if (!dn[K(a, b)]) dn[K(a, b)] = st; if (!un[K(a, b)]) un[K(a, b)] = un[K(b, a)] = [st.name, st.yomi]; }
-  for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) for (const [di, dj] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+  for (let i = 0; i < 5; i++) for (let j = 0; j <= JM; j++) for (const [di, dj] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
     const a = [i, j], b = [i + di, j + dj]; if (!nodeAt(...a) || !nodeAt(...b) || (i === 4 && di === 0)) continue; const k = K(a, b); if (!un[k]) un[k] = un[K(b, a)] = extra.shift() || ["中通り", "なかどおり"];
     let t = 0.5; if (isCorner(...a)) t = 0.58; if (isCorner(...b)) t = 0.42; if (dj && Math.min(j, b[1]) === 0) t = dj > 0 ? 0.75 : 0.25; if (i === 4) t = 0.167; else if (b[0] === 4) t = 0.833;
     const st = dn[k], q = buildPath([a, b], false, [{ e: 0, t: st ? st.t : t, name: "" }]).stops[0]; FS.push({ key: k, a, b, t: st ? st.t : t, name: st ? st.name : un[k][0], yomi: st ? st.yomi : un[k][1], x: q.x, z: q.z, d: q.d, l: q.l, th: q.th, wait: [], n: 0 });
@@ -257,14 +274,14 @@ function outline(e) {   // 道の外側の縁 (市街地 + 高速道路)。e だ
 function buildCity() {
   // 地面: 全部アスファルト → その上に街区 (歩道の高さ 15cm) を置く
   const asph = canvasTex(256, 256, (c, w, h) => { c.fillStyle = "#6a6d72"; c.fillRect(0, 0, w, h); for (let k = 0; k < 5200; k++) { const v = 84 + Math.random() * 46; c.fillStyle = `rgba(${v},${v + 2},${v + 5},.5)`; c.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, true);
-  asph.repeat.set(390, 150);
-  const road = new T3.Mesh(new T3.PlaneGeometry(2600, 1000), new T3.MeshLambertMaterial({ map: asph })); road.rotation.x = -Math.PI / 2; road.position.set(1190, 0, 380); road.receiveShadow = true; city.add(road);
+  asph.repeat.set(390, 234);
+  const road = new T3.Mesh(new T3.PlaneGeometry(2600, 1560), new T3.MeshLambertMaterial({ map: asph })); road.rotation.x = -Math.PI / 2; road.position.set(1190, 0, 600); road.receiveShadow = true; city.add(road);
   const pave = canvasTex(128, 128, (c, w, h) => { c.fillStyle = "#b9b4aa"; c.fillRect(0, 0, w, h); c.strokeStyle = "#a29d94"; c.lineWidth = 2; for (let k = 0; k < 4; k++) for (let q = 0; q < 4; q++) { { const v = Math.random() * 50; c.fillStyle = `rgba(${155 + v},${150 + v},${140 + v},.3)`; } c.fillRect(q * 32, k * 32, 32, 32); c.strokeRect(q * 32, k * 32, 32, 32); } }, true);
   pave.repeat.set(0.5, 0.5);
   const paveM = new T3.MeshLambertMaterial({ map: pave }), curbM = new T3.MeshLambertMaterial({ color: "#d3d2cc" });
   const lay = (shape, y, h, mats) => { const e = h ? new T3.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 14 }) : new T3.ShapeGeometry(shape, 14); const m = new T3.Mesh(e, mats); m.rotation.x = -Math.PI / 2; m.position.y = y; m.receiveShadow = true; city.add(m); };
-  const grounds = ["#8f9a6b", "#9a9a92", "#8b9566"].map(c => new T3.MeshLambertMaterial({ color: c })), grass = new T3.MeshLambertMaterial({ color: "#6f9a4c" });
-  for (const b of BLOCKS) { lay(rrShape(b, 0), 0, 0.15, [paveM, curbM]); lay(rrShape(b, 3.3), 0.17, 0, b.i === 0 && b.j === 1 ? grass : grounds[(b.i + b.j) % 3]); }
+  const grounds = ["#8f9a6b", "#9a9a92", "#8b9566"].map(c => new T3.MeshLambertMaterial({ color: c, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })), grass = new T3.MeshLambertMaterial({ color: "#6f9a4c", polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  for (const b of BLOCKS) { lay(rrShape(b, 0), 0, 0.15, [paveM, curbM]); lay(rrShape(b, 3.3), 0.17, 0, (b.i === 0 && b.j === 1) || b.i === 3 ? grass : grounds[(b.i + b.j) % 3]); }
   const big = new T3.Shape([[-900, 900], [3100, 900], [3100, -1700], [-900, -1700]].map(p => new T3.Vector2(...p)));
   big.holes.push(outline(0)); lay(big, 0, 0.15, [paveM, curbM]);
   const big2 = new T3.Shape([[-900, 900], [3100, 900], [3100, -1700], [-900, -1700]].map(p => new T3.Vector2(...p)));
@@ -272,17 +289,15 @@ function buildCity() {
 
   // 白線・横断歩道・停止線
   const mk = new Geo(), wh = C("#f1f1ec"), ye = C("#f2b632");
-  const dash = (x0, z0, x1, z1) => {
-    const l = Math.hypot(x1 - x0, z1 - z0), th = Math.atan2(x1 - x0, -(z1 - z0)), at = d => [lerp(x0, x1, d / l), lerp(z0, z1, d / l)];
-    const [mx, mz] = at(l / 2), solid = 30;
-    for (let d = LINE + solid; d < l - LINE - solid; d += 9) { const [x, z] = at(d + 2.5); mk.flat(x, z, 0.15, 5, th, 0.012, wh); }
-    for (const d of [LINE + solid / 2, l - LINE - solid / 2]) { const [x, z] = at(d); mk.flat(x, z, 0.16, solid, th, 0.012, ye); }
-    const c = Math.cos(th), s = Math.sin(th); for (const o of [-1, 1]) mk.flat(mx + c * o * (HW - 0.45), mz + s * o * (HW - 0.45), 0.14, l - LINE * 2, th, 0.012, wh);
+  const edge = (a, b) => {   // 交差点 a から b までの線
+    const d = [Math.sign(X[b[0]] - X[a[0]]), Math.sign(Z[b[1]] - Z[a[1]])], hw = hwD(d, ...a), end = q => isCorner(...q) ? RBIG : LINE + offD(d, ...q), ea = end(a), eb = end(b);
+    const x0 = X[a[0]], z0 = Z[a[1]], x1 = X[b[0]], z1 = Z[b[1]], l = Math.hypot(x1 - x0, z1 - z0), th = Math.atan2(x1 - x0, -(z1 - z0)), at = (d, o) => [lerp(x0, x1, d / l) + Math.cos(th) * (o || 0), lerp(z0, z1, d / l) + Math.sin(th) * (o || 0)], solid = 30, mid = (ea + l - eb) / 2, L = l - ea - eb;
+    if (hw > HW) { for (const o of [-0.16, 0.16]) mk.flat(...at(mid, o), 0.13, L, th, 0.012, ye); for (const s of [-1, 1]) { const o = s * (LA + LI) / 2; for (let d = ea + solid; d < l - eb - solid; d += 9) mk.flat(...at(d + 2.5, o), 0.15, 5, th, 0.012, wh); for (const d of [ea + solid / 2, l - eb - solid / 2]) mk.flat(...at(d, o), 0.15, solid, th, 0.012, wh); } }
+    else { for (let d = ea + solid; d < l - eb - solid; d += 9) mk.flat(...at(d + 2.5), 0.15, 5, th, 0.012, wh); for (const d of [ea + solid / 2, l - eb - solid / 2]) mk.flat(...at(d), 0.16, solid, th, 0.012, ye); }
+    for (const o of [-1, 1]) mk.flat(...at(mid, o * (hw - 0.45)), 0.14, L, th, 0.012, wh);
   };
-  const edge = (a, b) => dash(X[a[0]], Z[a[1]], X[b[0]], Z[b[1]]);
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-    if (i < 3) { if ((j === 0 || j === 3) && i !== 1) { const c = i === 0; dash(c ? X[0] + RBIG - LINE : X[i], Z[j], c ? X[1] : X[3] - RBIG + LINE, Z[j]); } else edge([i, j], [i + 1, j]); }
-    if (j < 3) { if ((i === 0 || i === 3) && j !== 1) { const c = j === 0; dash(X[i], c ? Z[0] + RBIG - LINE : Z[j], X[i], c ? Z[1] : Z[3] - RBIG + LINE); } else edge([i, j], [i, j + 1]); }
+  for (let i = 0; i < 4; i++) for (let j = 0; j <= JM; j++) {
+    if (i < 3) edge([i, j], [i + 1, j]); if (j < JM) edge([i, j], [i, j + 1]);
     if (i === 3 && (j === 1 || j === 2)) { const z = Z[j], x0 = X[3] + LINE, x1 = X[4] - RH; mk.flat((x0 + x1) / 2, z, x1 - x0, 0.16, 0, 0.012, ye); for (const [a, b] of [[x0, HX0], [HX1, x1]]) for (const o of [-1, 1]) mk.flat((a + b) / 2, z + o * (HW - 0.45), b - a, 0.14, 0, 0.012, wh);
       const cz = z + (j === 1 ? RH : -RH), sz = j === 1 ? -1 : 1; for (const [r, w] of [[RH, 0.16], [RH - HW + 0.45, 0.14], [RH + HW - 0.45, 0.14]]) for (let k = 0; k < 60; k++) { const a = (k + 0.5) / 60 * Math.PI / 2; mk.flat(X[4] - RH + Math.cos(a) * r, cz + sz * Math.sin(a) * r, w, r * Math.PI / 120 + 0.05, Math.atan2(-Math.sin(a), -sz * Math.cos(a)), 0.012, w > 0.15 ? ye : wh); }
       if (j === 1) mk.flat(X[4], (Z[1] + Z[2]) / 2, 0.16, Z[2] - Z[1] - RH * 2, 0, 0.012, ye); }
@@ -291,9 +306,9 @@ function buildCity() {
       continue; }
     for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
       if (!nodeAt(i + dx, j + dz)) continue;
-      const th = Math.atan2(dx, -dz), rx = -dz, rz = dx;                 // 交差点から外へ向かう向き。入ってくる車線はその右側
-      for (let q = -4; q <= 4; q++) mk.flat(X[i] + dx * (XW0 + XW1) / 2 + rx * q * 1.0, Z[j] + dz * (XW0 + XW1) / 2 + rz * q * 1.0, 0.5, XW1 - XW0, th, 0.012, wh);
-      mk.flat(X[i] + dx * (LINE - 0.2) + rx * HW / 2, Z[j] + dz * (LINE - 0.2) + rz * HW / 2, HW - 0.5, 0.45, th, 0.012, wh);
+      const th = Math.atan2(dx, -dz), rx = -dz, rz = dx, hw = hwD([dx, dz], i, j), of = offD([dx, dz], i, j), XW = (XW0 + XW1) / 2 + of, SL = LINE - 0.2 + of;   // 交差点から外へ向かう向き。入ってくる車線はその右側
+      for (let q = -Math.floor(hw - 0.6); q <= hw - 0.6; q++) mk.flat(X[i] + dx * XW + rx * q, Z[j] + dz * XW + rz * q, 0.5, XW1 - XW0, th, 0.012, wh);
+      mk.flat(X[i] + dx * SL + rx * hw / 2, Z[j] + dz * SL + rz * hw / 2, hw - 0.5, 0.45, th, 0.012, wh);
     }
   }
   const mm = mk.mesh(new T3.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })); city.add(mm);
@@ -355,12 +370,17 @@ function buildCity() {
   used.push([8, 545, 130, 700]); F.conc.geo.box(60, 0.1, 560, 74, 13, 670, white, 13, 13, misc); misc.box(18, 0.1, 566, 54, 0.22, 664, C("#cdb78c")); misc.box(66, 13, 600, 74, 17, 612, C("#e8e4da")); sign("桜台小", 59.8, 10.5, 606, 12, 3, -Math.PI / 2, "#cfc8ba", "#333333");
   used.push([290, 690, 480, 752]); for (let k = 0; k < 3; k++) F.apt.geo.box(296 + k * 62, 0.1, 722, 346 + k * 62, 19.5, 736, white, 13, 13, misc);
   used.push([430, 300, 512, 420]); F.brick.geo.box(462, 0.1, 340, 505, 13, 386, white, 13, 13, misc); sign("市立図書館", 505.2, 10, 363, 18, 2.8, Math.PI / 2, "#5a3426", "#fff4dd");
+  // 南の街: ショッピングモールと体育館
+  used.push([255, 765, 512, 1005]); F.office.geo.box(300, 0.1, 812, 470, 17, 930, white, 13, 13, misc); F.conc.geo.box(330, 17, 850, 440, 23, 920, white, 13, 13, misc); misc.box(296, 4.6, 803, 474, 5.2, 813, C("#e8553a")); sign("みなみモール", 385, 11.5, 811.7, 60, 8, Math.PI, "#d8442c", "#ffffff"); sign("みなみモール", 470.3, 11.5, 870, 44, 6, Math.PI / 2, "#d8442c", "#ffffff");
+  misc.flat(385, 787, 190, 30, 0, 0.19, C("#77797c")); for (let x = 295; x <= 475; x += 6) misc.flat(x, 780, 0.14, 11, 0, 0.2, C("#f1f1ec")); for (let n = 0; n < 24; n++) { const x = 298 + Math.floor(rnd() * 29) * 6, c = C(pick(["#f2f2f0", "#aeb4b9", "#b3261e", "#24508f", "#1e2124"])); if (!free(x - 0.1, 0, x + 0.1, 1)) continue; used.push([x - 1, 0, x + 1, 1]); misc.box(x - 0.85, 0.45, 778, x + 0.85, 1.05, 782.2, c); misc.box(x - 0.75, 1.05, 779, x + 0.75, 1.6, 781.6, C("#26323a")); }
+  for (let x = 268; x < 510; x += 15) for (const z of [955, 985]) trees.push([x, z, 0.9 + rnd() * 0.3, 0]);
+  used.push([530, 1075, 640, 1200]); { const g = F.conc.geo; g.box(552, 0.1, 1090, 630, 9, 1185, white, 13, 13, misc); for (let k = 0; k < 6; k++) { const t0 = k / 6 * Math.PI, t1 = (k + 1) / 6 * Math.PI, P = (t, z) => [591 - Math.cos(t) * 40, 9 + Math.sin(t) * 9, z]; misc.quad(P(t0, 1186), P(t0, 1089), P(t1, 1089), P(t1, 1186), [-Math.cos((t0 + t1) / 2), Math.sin((t0 + t1) / 2), 0], null, C("#5f8fa8")); for (const [z, s] of [[1186, 1], [1089, -1]]) { const a = P(t0, z), b = P(t1, z), o = [591, 9, z]; misc.tri(...(s > 0 ? [o, b, a] : [o, a, b]), [0, 0, s], C("#e8ecec")); } } sign("総合体育館", 551.7, 6.2, 1135, 30, 4, -Math.PI / 2, "#2d5f86", "#ffffff"); }
   // 高架と電車
   const cg = C("#b5b5af"); misc.box(-500, 7.2, VIA - 5, 1300, 8.6, VIA + 5, cg); misc.box(-500, 8.6, VIA - 5, 1300, 9.6, VIA - 4.7, cg); misc.box(-500, 8.6, VIA + 4.7, 1300, 9.6, VIA + 5, cg);
   for (let x = -490; x < 1300; x += 20) if (!X.some(v => Math.abs(v - x - 1) < 9)) misc.box(x, 0, VIA - 3, x + 2, 7.2, VIA + 3, cg);
   { const tg = new Geo(); for (let k = 0; k < 6; k++) { const x = k * 20.3; tg.box(x, 9.2, -1.45, x + 19.8, 12.7, 1.45, C("#d9dde0")); for (const s of [-1, 1]) { const z = s * 1.47, a = Math.min(z, z * 1.001), q = (y0, y1, c, x0, x1) => tg.box(x0, y0, z - 0.02, x1, y1, z + 0.02, c); q(9.9, 10.3, C("#1f8a5a"), x, x + 19.8); for (let w = 0; w < 6; w++) q(10.7, 11.9, C("#26343e"), x + 0.8 + w * 3.2, x + 3 + w * 3.2); } } train = tg.mesh(plain); train.position.set(-600, 0, VIA); city.add(train); }
   // 街区ごとに道沿いへ建物を並べる
-  const KIND = [["home", "shop", "tall"], ["park", "tall", "tall"], ["home", "home", "apt"]];
+  const KIND = [["home", "shop", "tall"], ["park", "tall", "tall"], ["home", "home", "tall"], ["shop", "mall", "tall"], ["home", "apt", "home"]];
   const lot = (b, kind, along, side, x0, x1, z0, z1) => {
     // side: 0 北側の道に面する, 1 東, 2 南, 3 西
     const hor = side === 0 || side === 2, a0 = hor ? x0 : z0, a1 = hor ? x1 : z1; let a = a0 + 9 + rnd() * 3;
@@ -382,10 +402,10 @@ function buildCity() {
       a += w + (homeish ? 2 + rnd() * 4 : 0.8 + rnd() * 2);
     }
   };
-  for (const b of BLOCKS) { const k = (KIND[b.j] || [])[b.i]; if (!k || k === "park") continue; for (let s = 0; s < 4; s++) lot(b, k, 0, s, b.x0, b.x1, b.z0, b.z1); 
+  for (const b of BLOCKS) { const k = (KIND[b.j] || [])[b.i]; if (!k || k === "park" || k === "mall") continue; for (let s = 0; s < 4; s++) lot(b, k, 0, s, b.x0, b.x1, b.z0, b.z1); 
     for (let n = 0; n < 16; n++) { const x = lerp(b.x0 + 34, b.x1 - 50, rnd()), z = lerp(b.z0 + 34, b.z1 - 50, rnd()), w = 12 + rnd() * 10, d = 12 + rnd() * 8; if (okIn(b, x, z, x + w, z + d, 24) && free(x, z, x + w, z + d)) k === "home" ? house(x, z, x + 10, z + 8.5) : tower(pick([F.apt, F.conc, F.office]), x, z, x + w, z + d, 9.75 + Math.floor(rnd() * 6) * 3.25, 0, false); } }
   for (let s = 0; s < 4; s++) lot(null, s === 1 ? "shop" : "home", 0, s, OUT.x0, OUT.x1, OUT.z0, OUT.z1);
-  for (let n = 0; n < 150; n++) { const s = Math.floor(rnd() * 4), t = rnd() * 860 - 40, o = 24 + rnd() * 60, x = s === 1 ? 785 + o : s === 3 ? -5 - o - 10 : t, z = s === 0 ? -5 - o - 9 : s === 2 ? 765 + o : t; if (okIn(null, x, z, x + 10, z + 8.5, 14) && free(x, z, x + 10, z + 8.5)) house(x, z, x + 10, z + 8.5); }
+  for (let n = 0; n < 230; n++) { const s = Math.floor(rnd() * 4), t = rnd() * (OUT.z1 + 90) - 40, o = 24 + rnd() * 60, x = s === 1 ? 785 + o : s === 3 ? -5 - o - 10 : t, z = s === 0 ? -5 - o - 9 : s === 2 ? OUT.z1 + o : t; if ((s === 0 || s === 2) && t > 840) continue; if (okIn(null, x, z, x + 10, z + 8.5, 14) && free(x, z, x + 10, z + 8.5)) house(x, z, x + 10, z + 8.5); }
   // 公園: 池・小道・桜
   { const pond = new T3.Mesh(new T3.CircleGeometry(30, 40), new T3.MeshPhongMaterial({ color: "#4f8ea6", shininess: 90, specular: 0x99bbcc })); pond.rotation.x = -Math.PI / 2; pond.scale.set(1.5, 1, 1); pond.position.set(110, 0.2, 400); city.add(pond);
     const rim = new T3.Mesh(new T3.RingGeometry(30, 32.5, 40), new T3.MeshLambertMaterial({ color: "#c9b994" })); rim.rotation.x = -Math.PI / 2; rim.scale.set(1.5, 1, 1); rim.position.set(110, 0.19, 400); rim.receiveShadow = true; city.add(rim);
@@ -393,12 +413,12 @@ function buildCity() {
   // 街路樹・街灯・電柱
   const viaClear = z => Math.abs(z - VIA) > 9;
   const along = (x0, z0, x1, z1, fn, st, off0) => { const l = Math.hypot(x1 - x0, z1 - z0); for (let d = off0; d < l - off0 + 1; d += st) fn(lerp(x0, x1, d / l), lerp(z0, z1, d / l), Math.atan2(x1 - x0, -(z1 - z0))); };
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (const [di, dj] of [[1, 0], [0, 1]]) {
-    if (i + di > 3 || j + dj > 3) continue; const x0 = X[i], z0 = Z[j], x1 = X[i + di], z1 = Z[j + dj], ox = dj, oz = di, per = (di ? j === 0 || j === 3 : i === 0 || i === 3), pink = (i + j) % 2 === 0 ? 1 : 0;
-    const off = per ? 66 : 24;
-    for (const s of [-1, 1]) along(x0 + ox * s * (HW + 0.9), z0 + oz * s * (HW + 0.9), x1 + ox * s * (HW + 0.9), z1 + oz * s * (HW + 0.9), (x, z) => { if (!viaClear(z) || roadDist(x, z) > -0.4) return; if (!nearStop(x, z)) trees.push([x, z, 0.72 + rnd() * 0.18, per ? 1 : pink]); }, 17, off);
-    along(x0 + ox * (HW + 0.6), z0 + oz * (HW + 0.6), x1 + ox * (HW + 0.6), z1 + oz * (HW + 0.6), (x, z, th) => { if (viaClear(z) && !nearStop(x, z) && roadDist(x, z) < -0.2) lamps.push([x, z, th, 1]); }, 34, off + 8);
-    along(x0 - ox * (HW + 0.6), z0 - oz * (HW + 0.6), x1 - ox * (HW + 0.6), z1 - oz * (HW + 0.6), (x, z, th) => { if (viaClear(z) && !nearStop(x, z) && roadDist(x, z) < -0.2) lamps.push([x, z, th, -1]); }, 34, off + 25);
+  for (let i = 0; i < 4; i++) for (let j = 0; j <= JM; j++) for (const [di, dj] of [[1, 0], [0, 1]]) {
+    if (i + di > 3 || j + dj > JM) continue; const hw = di ? hwJ(j) : hwI(i); const x0 = X[i], z0 = Z[j], x1 = X[i + di], z1 = Z[j + dj], ox = dj, oz = di, per = (di ? j === 0 || j === JM : i === 0 || i === 3), pink = (i + j) % 2 === 0 ? 1 : 0;
+    const off = per ? 66 : 24 + (hw - HW);
+    for (const s of [-1, 1]) along(x0 + ox * s * (hw + 0.9), z0 + oz * s * (hw + 0.9), x1 + ox * s * (hw + 0.9), z1 + oz * s * (hw + 0.9), (x, z) => { if (!viaClear(z) || roadDist(x, z) > -0.4) return; if (!nearStop(x, z)) trees.push([x, z, 0.72 + rnd() * 0.18, per ? 1 : pink]); }, 17, off);
+    along(x0 + ox * (hw + 0.6), z0 + oz * (hw + 0.6), x1 + ox * (hw + 0.6), z1 + oz * (hw + 0.6), (x, z, th) => { if (viaClear(z) && !nearStop(x, z) && roadDist(x, z) < -0.2) lamps.push([x, z, th, 1]); }, 34, off + 8);
+    along(x0 - ox * (hw + 0.6), z0 - oz * (hw + 0.6), x1 - ox * (hw + 0.6), z1 - oz * (hw + 0.6), (x, z, th) => { if (viaClear(z) && !nearStop(x, z) && roadDist(x, z) < -0.2) lamps.push([x, z, th, -1]); }, 34, off + 25);
     if (per) along(x0 - ox * (i || j ? -1 : 1) * 7.4, z0 - oz * (i || j ? -1 : 1) * 7.4, x1 - ox * (i || j ? -1 : 1) * 7.4, z1 - oz * (i || j ? -1 : 1) * 7.4, (x, z, th) => { if (viaClear(z) && roadDist(x, z) < -0.5) poles.push([x, z, th]); }, 32, 66);
   }
   // ---- 高速道路と空港 ----
@@ -451,10 +471,10 @@ let allStops = [];
 const nearStop = (x, z) => allStops.some(s => { const u = (x - s.x) * s.d[0] + (z - s.z) * s.d[1], v = (x - s.x) * s.l[0] + (z - s.z) * s.l[1]; return u > -13 && u < 3 && Math.abs(v) < 6; });
 function buildSignals() {   // 信号機: 交差点の向こう側に、入ってくる車から見えるように
   const pg = new Geo(), dk = C("#4c5359"), box = C("#e6e8e6"), lampG = new T3.CircleGeometry(0.19, 16), mats = {};
-  const n = []; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (!isCorner(i, j)) for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) if (nodeAt(i - dx, j - dz)) n.push([i, j, dx, dz]);
+  const n = []; for (let i = 0; i < 4; i++) for (let j = 0; j <= JM; j++) if (!isCorner(i, j)) for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) if (nodeAt(i - dx, j - dz)) n.push([i, j, dx, dz]);
   const inst = new T3.InstancedMesh(lampG, new T3.MeshBasicMaterial({ fog: false, toneMapped: false }), n.length * 4), M = new T3.Matrix4(), Q = new T3.Quaternion(), S = new T3.Vector3(1, 1, 1), Y = new T3.Vector3(0, 1, 0);
   n.forEach(([i, j, dx, dz], k) => {   // (dx,dz) = 車の進む向き
-    const lx = dz, lz = -dx, px = X[i] + dx * 13.8 + lx * (HW + 0.8), pz = Z[j] + dz * 13.8 + lz * (HW + 0.8), hx = px - lx * 3.4, hz = pz - lz * 3.4;
+    const lx = dz, lz = -dx, hw = hwD([dx, dz], i, j), ff = 13.8 + offD([dx, dz], i, j), arm = hw > HW ? 5.2 : 3.4, px = X[i] + dx * ff + lx * (hw + 0.8), pz = Z[j] + dz * ff + lz * (hw + 0.8), hx = px - lx * arm, hz = pz - lz * arm;
     pg.box(px - 0.1, 0, pz - 0.1, px + 0.1, 6.2, pz + 0.1, dk); pg.box(Math.min(px, hx) - 0.05, 5.95, Math.min(pz, hz) - 0.05, Math.max(px, hx) + 0.05, 6.05, Math.max(pz, hz) + 0.05, dk);
     const wx = Math.abs(lx) * 0.8 + 0.12, wz = Math.abs(lz) * 0.8 + 0.12; pg.box(hx - wx, 5.2, hz - wz, hx + wx, 5.75, hz + wz, box); pg.box(hx - Math.abs(lx) * 0.3 - 0.12, 4.7, hz - Math.abs(lz) * 0.3 - 0.12, hx + Math.abs(lx) * 0.3 + 0.12, 5.18, hz + Math.abs(lz) * 0.3 + 0.12, box);
     const ry = Math.atan2(-dx, -dz); Q.setFromAxisAngle(Y, ry);
@@ -649,9 +669,10 @@ function walkTo(p, x, z, dt) { const dx = x - p.x, dz = z - p.z, d = Math.hypot(
 const LOOPS = []; let cars = [], carM = {};
 function buildCars() {
   const rect = (a, b, c, d) => { const o = []; for (let i = a; i < c; i++) o.push([i, d]); for (let j = d; j > b; j--) o.push([c, j]); for (let i = c; i > a; i--) o.push([i, b]); for (let j = b; j < d; j++) o.push([a, j]); return o; };
-  for (const r of [rect(0, 0, 3, 3), rect(0, 0, 3, 3).reverse(), rect(1, 1, 2, 2), rect(0, 0, 2, 1), rect(1, 0, 3, 2), rect(0, 1, 2, 3), rect(2, 1, 3, 3), [[3, 2], [4, 2], [4, 1], [3, 1]], [[3, 1], [4, 1], [4, 2], [3, 2], [2, 2], [2, 3], [3, 3], [3, 2], [3, 1], [3, 0], [2, 0], [2, 1]]]) LOOPS.push(buildPath(r, true));
+  for (const [w, r, inn] of [[7, rect(0, 0, 3, JM)], [7, rect(0, 0, 3, JM).reverse()], [3, rect(1, 1, 2, 2)], [4, rect(0, 0, 2, 1)], [4, rect(1, 0, 3, 2)], [4, rect(0, 1, 2, 3)], [4, rect(2, 1, 3, 3)], [6, [[3, 2], [4, 2], [4, 1], [3, 1]]], [9, [[3, 1], [4, 1], [4, 2], [3, 2], [2, 2], [2, 3], [3, 3], [3, 2], [3, 1], [3, 0], [2, 0], [2, 1]]],
+    [6, rect(2, 0, 3, JM), true], [6, rect(0, 0, 2, JM), true], [5, rect(0, 3, 3, 4), true], [5, rect(0, 1, 3, 3), true], [4, rect(1, 3, 2, 5)]]) { const q = buildPath(r, true, null, inn); q.w = w; LOOPS.push(q); }
   const prof = (pts, w, bev) => { const s = new T3.Shape(pts.map(p => new T3.Vector2(...p))); const ge = new T3.ExtrudeGeometry(s, { depth: w - bev * 2, bevelEnabled: true, bevelSize: bev, bevelThickness: bev, bevelSegments: 2, curveSegments: 4 }); ge.translate(0, 0, -(w - bev * 2) / 2); ge.rotateY(Math.PI / 2); return ge; };   // 横から見た形: x = 前後 (前が +)
-  const n = 64, mk = (ge, mat, sh) => { const m = new T3.InstancedMesh(ge, mat, n); m.frustumCulled = false; m.castShadow = !!sh; m.count = 0; scene.add(m); return m; };
+  const n = 96, mk = (ge, mat, sh) => { const m = new T3.InstancedMesh(ge, mat, n); m.frustumCulled = false; m.castShadow = !!sh; m.count = 0; scene.add(m); return m; };
   carM.body = mk(prof([[-2.05, 0.35], [2.05, 0.35], [2.1, 0.62], [1.95, 0.82], [0.95, 0.95], [-1.9, 0.98], [-2.1, 0.8]], 1.66, 0.07), new T3.MeshPhongMaterial({ shininess: 90, specular: 0x555555 }), true);
   carM.glass = mk(prof([[1.05, 0.93], [0.35, 1.38], [-1.35, 1.4], [-1.85, 0.95]], 1.42, 0.05), new T3.MeshPhongMaterial({ color: 0x1b2429, shininess: 120, specular: 0x99aabb }), true);
   carM.roof = mk(prof([[0.25, 1.4], [0.2, 1.46], [-1.25, 1.47], [-1.32, 1.41]], 1.36, 0.04), new T3.MeshPhongMaterial({ shininess: 90 }));
@@ -662,31 +683,33 @@ function buildCars() {
 }
 const CARCOL = ["#f2f2f0", "#f2f2f0", "#1e2124", "#aeb4b9", "#b3261e", "#24508f", "#5d6a73", "#e6d9bd", "#4f7f86"];
 function spawnCars(k, avoid) {
-  cars = []; LOOPS.forEach((p, li) => { const n = Math.round((li < 2 ? 6 : li > 6 ? 9 : 4) * k); for (let q = 0; q < n; q++) { const s = (q + 0.35 + li * 0.13) / n * p.len, i = pathAt(p, s), [x, z] = p.pts[i];
+  cars = []; LOOPS.forEach((p, li) => { const n = Math.round(p.w * k); for (let q = 0; q < n; q++) { const s = (q + 0.35 + li * 0.13) / n * p.len, i = pathAt(p, s), [x, z] = p.pts[i];
     if (Math.hypot(x - avoid[0], z - avoid[1]) < 45 || cars.some(c => Math.hypot(c.x - x, c.z - z) < 9)) continue;
     cars.push({ p, s, v: 8, x, z, th: p.th[i], col: C(CARCOL[(q * 5 + li * 3) % CARCOL.length]), tall: (q + li) % 3 === 0 ? 1.22 : 1, vm: 9.6 + ((q * 7 + li) % 5) * 0.4 }); } });
 }
 // 経路の先 (from 〜 to m) に障害物があれば、そこまでの距離
 function blocked(p, s, from, to, r, self) {
+  const [ox, oz] = p.pts[pathAt(p, s)], R2 = (to + 8) ** 2, cl = cars.filter(c => c !== self && (c.x - ox) ** 2 + (c.z - oz) ** 2 < R2);   // 届く範囲の車だけ調べる
+  const dh = self === bus ? 0 : Math.atan2(Math.sin(self.th - bus.th), Math.cos(self.th - bus.th)) * Math.sign(bus.st), away = dh > 0.15 && dh < 1.9;   // バスが曲がる先へ、先に走っていく車は止まらない
   for (let d = from; d < to; d += 1) { const k = pathAt(p, s + d), [x, z] = p.pts[k];
-    for (const c of cars) { if (c === self) continue; const dx = c.x - x, dz = c.z - z; if (dx * dx + dz * dz > 36) continue; const f = Math.sin(c.th), h = -Math.cos(c.th); for (const o of [-1.3, 0, 1.3]) if ((c.x + f * o - x) ** 2 + (c.z + h * o - z) ** 2 < (r + 0.85) ** 2) return d; }
-    if (self !== bus) { const f = Math.sin(bus.th), h = -Math.cos(bus.th), dx = bus.x + f * 2.3 - x, dz = bus.z + h * 2.3 - z; if (dx * dx + dz * dz < 90) for (let o = RE + BW; o < FR - 0.5; o += 1.6) if ((bus.x + f * o - x) ** 2 + (bus.z + h * o - z) ** 2 < (r + BW - 0.05) ** 2) return d;
-      const vv = Math.max(bus.v, 2.6), yw = vv * Math.tan(bus.st) / BL; if (bus.v > 0.15 && Math.abs(bus.st) > 0.12 && dx * dx + dz * dz < 250) for (const t of [0.8, 1.6, 2.4, 3.2]) {   // 曲がっているバスは頭を大きく振るので、少し先の位置も見て待つ
-        const am = bus.th + yw * t / 2, a = bus.th + yw * t, px = bus.x + Math.sin(am) * vv * t, pz = bus.z - Math.cos(am) * vv * t; for (const o of [BL - 0.7, FR - 0.8]) if ((px + Math.sin(a) * o - x) ** 2 + (pz - Math.cos(a) * o - z) ** 2 < (r + 1.4) ** 2) return d; } }
+    for (const c of cl) { const dx = c.x - x, dz = c.z - z; if (dx * dx + dz * dz > 36) continue; const f = Math.sin(c.th), h = -Math.cos(c.th); for (const o of [-1.3, 0, 1.3]) if ((c.x + f * o - x) ** 2 + (c.z + h * o - z) ** 2 < (r + 0.85) ** 2) return d; }
+    if (self !== bus) { const f = Math.sin(bus.th), h = -Math.cos(bus.th), dx = bus.x + f * 2.3 - x, dz = bus.z + h * 2.3 - z; if (dx * dx + dz * dz < 90) for (let o = RE + 0.4; o < FR - 0.3; o += 1.4) if ((bus.x + f * o - x) ** 2 + (bus.z + h * o - z) ** 2 < (r + BW + 0.3) ** 2) return d;
+      const vv = Math.max(bus.v, 2.6), yw = vv * Math.tan(bus.st) / BL; if (bus.v > 0.15 && Math.abs(bus.st) > 0.12 && dx * dx + dz * dz < 300 && !away) for (const t of [0.8, 1.6, 2.4, 3.2, 4]) {   // 曲がっているバスは頭を大きく振るので、少し先の位置も見て待つ
+        const am = bus.th + yw * t / 2, a = bus.th + yw * t, px = bus.x + Math.sin(am) * vv * t, pz = bus.z - Math.cos(am) * vv * t; for (const o of [BL - 0.7, FR - 0.8]) if ((px + Math.sin(a) * o - x) ** 2 + (pz - Math.cos(a) * o - z) ** 2 < (r + 1.6) ** 2) return d; } }
     for (const q of walkers) if ((q.x - x) ** 2 + (q.z - z) ** 2 < (r + 0.7) ** 2) return d; }
   return null;
 }
-function nextSig(p, sFront) { let b = null, bd = 1e9; for (const s of p.sigs) { let d = s.s - sFront; if (p.closed) d = ((d % p.len) + p.len) % p.len; else if (d < -1.5) continue; if (d < bd) { bd = d; b = s; } } return b ? [b, bd] : [null, 1e9]; }
+function nextSig(p, sFront) { let b = null, bd = 1e9; for (const s of p.sigs) { let d = s.s - sFront; if (p.closed) { d = ((d % p.len) + p.len) % p.len; if (d > p.len - 1.5) d -= p.len; } else if (d < -1.5) continue; if (d < bd) { bd = d; b = s; } } return b ? [b, bd] : [null, 1e9]; }
 function stepCars(dt) {
   for (const c of cars) {
-    const dw = Math.sin(c.th) > 0 ? 1 : -1, fast = limAt(c.x + dw * 90) === 80 && limAt(c.x) === 80; let need = 0; const vm = fast ? c.vm * 2.05 : c.vm; if (c.v > vm + 0.4) need = 1.7;
+    const dw = Math.sin(c.th) > 0 ? 1 : -1, fast = limAt(c.x + dw * 90) === 80 && limAt(c.x) === 80; let need = 0; const vm = fast ? c.vm * 2.05 : c.vm; let halt = false; if (c.v > vm + 0.4) need = 1.7;
     const con = (d, v2) => { need = Math.max(need, (c.v * c.v - (v2 || 0)) / (2 * Math.max(d, 0.1))); };
     const [sg, sd] = nextSig(c.p, c.s + 2.2);
-    if (sg && sd < 50) { const st = sig(sg.i, sg.j, sg.axis); if (st !== "g" && !(st === "y" && c.v * c.v / (2 * Math.max(sd, 0.1)) > 3.2)) con(sd - 0.6); }
+    if (sg && sd < 50) { const st = sig(sg.i, sg.j, sg.axis); if (st !== "g" && !(st === "y" && c.v * c.v / (2 * Math.max(sd, 0.1)) > 3.2)) { con(sd - 0.6); if (sd < 1.2 && c.v < 0.8) halt = true; } }
     for (let d = 3; d < 26; d += 3) { const k = c.p.k[pathAt(c.p, c.s + d)]; if (k > 0.012) con(d, 2.0 / k); }
     const b = blocked(c.p, c.s, 3.2, c.v > 12 ? 70 : 26, 0.75, c); if (b !== null) con(b - 3.8);
     if (need > 1.6 || (c.brk && need > 0.9)) { c.brk = true; c.v = Math.max(0, c.v - Math.min(Math.max(need, 1), 8) * dt); } else { c.brk = c.v < 0.2 && need > 0; if (c.v < vm && need < 1) c.v = Math.min(vm, c.v + 1.7 * dt); }
-    if (b !== null && b < 4.4) c.v = 0;
+    if (halt || (b !== null && b < 4.4)) c.v = 0;
     // バスとお互いに譲り合って動けなくなったら、その車を遠くへ移す
     c.jam = b !== null && c.v < 0.1 && bus.v < 0.1 && !run.open && Math.hypot(c.x - bus.x, c.z - bus.z) < 16 && !(sg && sd < 6) ? (c.jam || 0) + dt : 0;
     if (c.jam > 20) for (let q = 0; q < 40; q++) { const s2 = Math.random() * c.p.len, [x, z] = c.p.pts[pathAt(c.p, s2)]; if (Math.hypot(x - bus.x, z - bus.z) > 150 && !cars.some(o => o !== c && Math.hypot(o.x - x, o.z - z) < 14)) { c.s = s2; c.jam = 0; break; } }
@@ -760,8 +783,8 @@ function freeStops() {   // これから通る停留所にだけ、待ってい�
   for (const f of on) for (; f.n > 0; f.n--) if (f.wait.length < 9) f.wait.push(waiter(f, f.wait.length));
 }
 function rebuild() {
-  const cur = run.path.stops[run.idx], fs = cur && cur.fs, at = run.at === run.idx, old = cur && cur.r; run.path = freePath(); let bd = 1e9;
-  run.path.pts.forEach(([x, z], k) => { const d = (x - bus.x) ** 2 + (z - bus.z) ** 2 + (Math.cos(run.path.th[k] - bus.th) < 0 ? 400 : 0); if (d < bd) { bd = d; run.s = k * STEP; } }); freeStops();
+  const cur = run.path.stops[run.idx], fs = cur && cur.fs, at = run.at === run.idx, old = cur && cur.r; run.path = freePath(); let bd = 1e9; const D = (p, q) => Math.hypot(X[p[0]] - X[q[0]], Z[p[1]] - Z[q[1]]), far = D(run.a, run.b) + D(run.b, run.c) + 20;   // 街区を一周して同じ道に戻る道筋では、手前のほうを使う
+  run.path.pts.forEach(([x, z], k) => { if (k * STEP > far) return; const d = (x - bus.x) ** 2 + (z - bus.z) ** 2 + (Math.cos(run.path.th[k] - bus.th) < 0 ? 400 : 0); if (d < bd) { bd = d; run.s = k * STEP; } }); freeStops();
   let i = run.path.stops.findIndex(q => q.fs === fs); if (i < 0 || !(at || run.path.stops[i].tgt > run.s - 13)) { i = run.path.stops.findIndex(q => q.tgt > run.s - 4); run.at = -1; run.req = false; run.done = false; } else { run.at = at ? i : -1; run.path.stops[i].r = old; } run.idx = i;
 }
 function choose(k) {   // ウインカーを押した: 次の交差点の行き先を変える
@@ -775,12 +798,12 @@ function stepFree(dt) {
   // 道筋と違う方へ走ったら、いまいる道から作り直す
   run.chk = (run.chk || 0) - dt; if (run.chk <= 0 && !run.open) { run.chk = 0.4; const k = pathAt(run.path, run.s); if (run.offR > 5 || Math.cos(run.path.th[k] - bus.th) < -0.3) { const e = whereAmI(); if (e && e[0] + ">" + e[1] !== run.a + ">" + run.b) { const turned = String(e[0]) === String(run.b) && String(e[1]) !== String(straight(run.a, run.b)); if (turned && ding("nosig", 5)) lose("safe", 4, "合図 (ウインカー) を忘れた", 2); run.a = e[0]; run.b = e[1]; run.c = null; bus.ind = 0; rebuild(); } } }
   // 時間がたつと、あちこちの停留所に人が増える
-  run.gT = (run.gT || 0) - dt; if (run.gT <= 0) { run.gT = 7 / paxK(); const q = FS[Math.floor(Math.random() * FS.length)], on = run.path.stops.find(p => p.fs === q); if (on) { if (Math.hypot(q.x - bus.x, q.z - bus.z) > 60 && q.wait.length < 9) q.wait.push(waiter(q, q.wait.length)); } else if (q.n < 9) q.n++; }
+  run.gT = (run.gT || 0) - dt; if (run.gT <= 0) { run.gT = 4.5 / paxK(); const q = FS[Math.floor(Math.random() * FS.length)], on = run.path.stops.find(p => p.fs === q); if (on) { if (Math.hypot(q.x - bus.x, q.z - bus.z) > 60 && q.wait.length < 9) q.wait.push(waiter(q, q.wait.length)); } else if (q.n < 9) q.n++; }
 }
 function whereAmI() {
   const [x, z] = local(BL / 2, 0), s = Math.sin(bus.th), c = -Math.cos(bus.th);
-  if (Math.abs(c) > 0.85) for (let i = 0; i < 5; i++) if (Math.abs(x - X[i]) < HW + 1) for (let j = 0; j < 3; j++) if (nodeAt(i, j) && nodeAt(i, j + 1) && z > Z[j] + 14 && z < Z[j + 1] - 14) return c > 0 ? [[i, j], [i, j + 1]] : [[i, j + 1], [i, j]];
-  if (Math.abs(s) > 0.85) for (let j = 0; j < 4; j++) if (Math.abs(z - Z[j]) < HW + 1) for (let i = 0; i < 4; i++) if (nodeAt(i, j) && nodeAt(i + 1, j) && x > X[i] + 14 && x < X[i + 1] - 14) return s > 0 ? [[i, j], [i + 1, j]] : [[i + 1, j], [i, j]];
+  if (Math.abs(c) > 0.85) for (let i = 0; i < 5; i++) if (Math.abs(x - X[i]) < hwI(i) + 1) for (let j = 0; j < JM; j++) if (nodeAt(i, j) && nodeAt(i, j + 1) && z > Z[j] + 14 && z < Z[j + 1] - 14) return c > 0 ? [[i, j], [i, j + 1]] : [[i, j + 1], [i, j]];
+  if (Math.abs(s) > 0.85) for (let j = 0; j <= JM; j++) if (Math.abs(z - Z[j]) < hwJ(j) + 1) for (let i = 0; i < 4; i++) if (nodeAt(i, j) && nodeAt(i + 1, j) && x > X[i] + 14 && x < X[i + 1] - 14) return s > 0 ? [[i, j], [i + 1, j]] : [[i + 1, j], [i, j]];
   return null;
 }
 function waiter(s, q) { const f = -0.7 - (q % 9) * 0.75, l = 1.15 + Math.floor(q / 9) * 0.7, old = Math.random() < 0.22, p = person({ x: s.x + s.d[0] * f + s.l[0] * l, z: s.z + s.d[1] * f + s.l[1] * l, th: s.th + Math.PI / 2 + (Math.random() - 0.5), old, sp: old ? 0.65 : 1.2 + Math.random() * 0.4 }); if (old) p.c[2] = C("#c9c7c2"); return p; }
@@ -919,10 +942,10 @@ function stepWalkers(dt) {
   const [sg, d] = nextSig(run.path, run.s + FR);
   if (sg && sg.turn && d < 90 && !(run.wsg && sg.i === run.wsg.i && sg.j === run.wsg.j && sg.turn === run.wsg.turn && sg.axis === run.wsg.axis)) { run.wsg = sg; run.wst = 0; }
   if (run.wsg && !run.wst) { const w = run.wsg, p = phase(w.i, w.j, w.axis); if (p < 2 && Math.hypot(w.p[0] - bus.x, w.p[1] - bus.z) < 120) { run.wst = 1; const n = 1 + Math.floor(Math.random() * 3);
-    for (let q = 0; q < n; q++) { const s = Math.random() < 0.5 ? 1 : -1, o = 10.2 + Math.random() * 2.2, e = HW + 0.8 + Math.random() * 1.2, r = [-w.d2[1], w.d2[0]], cx = w.p[0] + w.d2[0] * o, cz = w.p[1] + w.d2[1] * o; walkers.push(person({ x: cx + r[0] * e * s, z: cz + r[1] * e * s, y: 0.08, sp: 1.25 + Math.random() * 0.4, tx: cx - r[0] * (HW + 1.5) * s, tz: cz - r[1] * (HW + 1.5) * s })); } } }
+    for (let q = 0; q < n; q++) { const s = Math.random() < 0.5 ? 1 : -1, o = 10.2 + w.o2 + Math.random() * 2.2, e = w.w2 + 0.8 + Math.random() * 1.2, r = [-w.d2[1], w.d2[0]], cx = w.p[0] + w.d2[0] * o, cz = w.p[1] + w.d2[1] * o; walkers.push(person({ x: cx + r[0] * e * s, z: cz + r[1] * e * s, y: 0.08, sp: 1.25 + Math.random() * 0.4, tx: cx - r[0] * (w.w2 + 1.5) * s, tz: cz - r[1] * (w.w2 + 1.5) * s })); } } }
   for (const p of walkers.slice()) {
     const s = Math.sin(bus.th), c = Math.cos(bus.th), dx = p.x - bus.x, dz = p.z - bus.z, f = dx * s - dz * c, r = dx * c + dz * s;
-    if (Math.abs(bus.v) > 0.3 && f > RE - 0.2 && f < FR + 0.25 && Math.abs(r) < BW + 0.2 && !p.safe) { p.safe = true; if (f > FR - 1.5) { bus.v = 0; lose("safe", 40, "歩行者と接触しそうになり緊急停止", 5); } p.x += c * Math.sign(r) * 0.6 + (f > FR - 1.6 ? s * 1.2 : 0); p.z += s * Math.sign(r) * 0.6 - (f > FR - 1.6 ? c * 1.2 : 0); }
+    if (Math.abs(bus.v) > 0.3 && f > RE - 0.2 && f < FR + 0.25 && Math.abs(r) < BW + 0.2 && !p.safe) { p.safe = true; if (f > FR - 1.5 && Math.abs(bus.v) > 1.1) { bus.v = 0; lose("safe", 40, "歩行者と接触しそうになり緊急停止", 5); } p.x += c * Math.sign(r) * 0.6 + (f > FR - 1.6 ? s * 1.2 : 0); p.z += s * Math.sign(r) * 0.6 - (f > FR - 1.6 ? c * 1.2 : 0); }
     if (walkTo(p, p.tx, p.tz, dt)) { walkers.splice(walkers.indexOf(p), 1); p.route = [[p.x + (p.x > bus.x ? 8 : -8), p.z]]; rem(p); }
   }
   for (const p of people.slice()) {
@@ -948,8 +971,16 @@ function autoPedal() {
   const [sg, sd] = nextSig(p, sF);
   if (sg && sd < 110) { const st = sig(sg.i, sg.j, sg.axis); let stop = !(st === "g" || (st === "a" && sg.turn === 1)); if (st === "y" && v * v / (2 * Math.max(sd, 0.1)) > 2.4) stop = false;
     if (st === "g" && phase(sg.i, sg.j, sg.axis) + sd / Math.max(v, 4) > 17.5) stop = true;
-    if (!stop && sg.turn === 1 && st === "g" && sd > -0.5) for (const c of cars) { const dx = c.x - sg.p[0], dz = c.z - sg.p[1], f = dx * sg.d1[0] + dz * sg.d1[1], r = -dx * sg.d1[1] + dz * sg.d1[0], hd = Math.sin(c.th) * sg.d1[0] - Math.cos(c.th) * sg.d1[1]; if ((f > -8 && f < 80 && r > 0.5 && r < 5 && hd < -0.2) || (Math.abs(f) < 16 && r > 0 && r < 24 && hd < 0.5 && c.v > 0.5)) stop = true; }
+    if (!stop && sg.turn === 1 && st === "g" && sd > -0.5) for (const c of cars) { const dx = c.x - sg.p[0], dz = c.z - sg.p[1], f = dx * sg.d1[0] + dz * sg.d1[1], r = -dx * sg.d1[1] + dz * sg.d1[0], hd = Math.sin(c.th) * sg.d1[0] - Math.cos(c.th) * sg.d1[1]; if ((f > -8 && f < 80 && r > 0.5 && r < sg.w1 + 0.4 && hd < -0.2) || (Math.abs(f) < 16 && r > 0 && r < 24 && hd < 0.5 && c.v > 0.5)) stop = true; }
     if (stop && sd > -1) con(sd - 0.7); }
+  // 曲がっている間は、大きく振れる前の角のまわりも見る
+  if (Math.abs(bus.st) > 0.1) {
+    const vv = Math.max(v, 1.8), yw = vv * Math.tan(bus.st) / BL;
+    for (const c of cars) { if ((c.x - bus.x) ** 2 + (c.z - bus.z) ** 2 > 400) continue; const dh = Math.atan2(Math.sin(c.th - bus.th), Math.cos(c.th - bus.th)) * Math.sign(bus.st); if (dh < 0.15 || dh > 1.9) continue;
+      for (const t of [0.5, 1.1, 1.8]) { const am = bus.th + yw * t / 2, a = bus.th + yw * t, px = bus.x + Math.sin(am) * vv * t + Math.sin(a) * (FR - 0.7), pz = bus.z - Math.cos(am) * vv * t - Math.cos(a) * (FR - 0.7); for (const o of [-1.4, 0, 1.4]) if ((c.x + Math.sin(c.th) * o - px) ** 2 + (c.z - Math.cos(c.th) * o - pz) ** 2 < (BW + 1.25) ** 2) con(0.2); } }
+  }
+  // 横断歩道の人: 2 秒先に前を横切るなら待つ
+  if (walkers.length) { const sn = Math.sin(bus.th), cs = Math.cos(bus.th); for (const q of walkers) { const dx = q.x - bus.x, dz = q.z - bus.z, f = dx * sn - dz * cs, e = dx * cs + dz * sn; if (q.safe || f < FR - 0.8 || f > FR + 4 + v) continue; const wx = q.tx - q.x, wz = q.tz - q.z, l = Math.hypot(wx, wz); if (l < 0.3) continue; const e2 = e + (wx * cs + wz * sn) / l * Math.min(l, q.sp * 2.2), m = BW + 0.8; if (Math.min(e, e2) < m && Math.max(e, e2) > -m) con(Math.max(0.2, f - FR - 2)); } }
   const st = run.path.stops[run.idx]; if (st && run.at !== run.idx && st.tgt > run.s - 0.8 && st.tgt - run.s < 130 && wantStop(st)) con(st.tgt - run.s);
   const b = blocked(p, run.s, FR + 0.6, FR + 26 + v * v / 3, BW + 0.1, bus); if (b !== null) con(b - FR - 2.2);
   if (hold) { input.thr = 0; input.brk = v > 0.04 ? 0.23 : 0.5; run.brkL = true; return; }
@@ -1241,7 +1272,7 @@ function hud() {
   { const [sg, d] = nextSig(run.path, run.s + FR); if (sg && sg.turn && d < 130) { const r = L.next, x = L.port ? L.map.x : r.x, w = u * 16, y = (L.port ? L.load.y + L.load.h : r.y + r.h) + u; glass(x, y, w, u * 5, u, "rgba(31,99,181,.88)"); txt((sg.turn > 0 ? "▶ 右折 " : "◀ 左折 ") + (d > 5 ? Math.round(d / 5) * 5 + " m" : ""), x + w / 2, y + u * 2.5, u * 2.3); } }
   // 地図: 進む向きが上
   { const r = L.map; glass(r.x, r.y, r.w, r.h, u * 1.6); g.save(); rr(r.x, r.y, r.w, r.h, u * 1.6); g.clip(); const cx = r.x + r.w / 2, cy = r.y + r.h * 0.62, k = r.w / 330, s = Math.sin(-b.th), c = Math.cos(-b.th), T = (x, z) => { const dx = (x - b.x) * k, dz = (z - b.z) * k; return [cx + dx * c - dz * s, cy + dx * s + dz * c]; };
-    g.lineCap = "round"; g.strokeStyle = "rgba(255,255,255,.22)"; g.lineWidth = u * 0.9; g.beginPath(); for (let i = 1; i < 3; i++) { g.moveTo(...T(X[i], Z[0])); g.lineTo(...T(X[i], Z[3])); g.moveTo(...T(X[0], Z[i])); g.lineTo(...T(X[3], Z[i])); } g.moveTo(...T(X[3], Z[1])); for (const q of hwp()) g.lineTo(...T(...q)); g.stroke();
+    g.lineCap = "round"; g.strokeStyle = "rgba(255,255,255,.22)"; g.lineWidth = u * 0.9; g.beginPath(); for (const i of [1, 2]) { g.moveTo(...T(X[i], Z[0])); g.lineTo(...T(X[i], Z[JM])); } for (let j = 1; j < JM; j++) { g.moveTo(...T(X[0], Z[j])); g.lineTo(...T(X[3], Z[j])); } g.stroke(); { const w0 = g.lineWidth; g.lineWidth = w0 * 1.7; g.beginPath(); g.moveTo(...T(X[AX], Z[0])); g.lineTo(...T(X[AX], Z[JM])); g.moveTo(...T(X[0], Z[AZ])); g.lineTo(...T(X[3], Z[AZ])); g.stroke(); g.lineWidth = w0; } g.beginPath(); g.moveTo(...T(X[3], Z[1])); for (const q of hwp()) g.lineTo(...T(...q)); g.stroke();
     const line = (a, e, col, w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); for (let q = Math.max(0, a); q < Math.min(e, run.path.len); q += 8) g.lineTo(...T(...run.path.pts[pathAt(run.path, q)])); g.stroke(); }; line(run.s - 200, run.s, "rgba(255,255,255,.35)", u * 0.8); line(run.s, run.s + 420, Y, u * 0.9);
     if (run.free) for (const f of FS) { const n = run.onb.filter(p => p.to === f.name).length; if (!n) continue; const [x, y] = T(f.x, f.z); g.fillStyle = "#ff8a70"; g.beginPath(); g.arc(x, y, u * 0.95, 0, 7); g.fill(); }
     run.path.stops.forEach((q, i) => { const [x, y] = T(q.x, q.z); g.fillStyle = i === run.idx ? "#d8322a" : i > run.idx ? "#fff" : "#789"; g.beginPath(); g.arc(x, y, u * (i === run.idx ? 1 : 0.7), 0, 7); g.fill(); });
@@ -1271,8 +1302,8 @@ function hud() {
 
 // 大きい地図 (北が上): 待っている人 (白) と、乗っている人の行き先 (赤)
 function bigMap(L) {
-  const u = L.u, m = u * 3, w = Math.min(W - SA.l - SA.r, L.port ? 1e9 : u * 96), h = Math.min(H - SA.t - SA.b, w * 1.05), x0 = (W - w) / 2, y0 = (H - h) / 2, k = Math.min((w - m * 2) / 860, (h - m * 2) / 830), cx = x => x < 780 ? x : 780 + (x - 780) * 0.3, kx = Math.min(k * 1.75, (w - u * 20) / 1176), ox = W / 2 - 588 * kx, oz = H / 2 - 380 * k, T = (x, z) => [ox + cx(x) * kx, oz + z * k], sz = clamp(24 * k, u * 1.25, u * 1.9);
-  glass(x0, y0, w, h, u * 2, "rgba(8,30,24,.95)"); g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = u * 1.1; g.lineCap = "round"; g.beginPath(); for (let i = 1; i < 3; i++) { g.moveTo(...T(X[i], Z[0])); g.lineTo(...T(X[i], Z[3])); g.moveTo(...T(X[0], Z[i])); g.lineTo(...T(X[3], Z[i])); } g.moveTo(...T(X[3], Z[1])); for (const q of hwp()) g.lineTo(...T(...q)); g.stroke(); rr(...T(X[0], Z[0]), 780 * kx, 760 * k, 60 * k); g.stroke();
+  const u = L.u, m = u * 3, w = Math.min(W - SA.l - SA.r, L.port ? 1e9 : u * 96), h = Math.min(H - SA.t - SA.b, w * 1.05), x0 = (W - w) / 2, y0 = (H - h) / 2, k = Math.min((w - m * 2) / 860, (h - m * 2) / (Z[JM] + 80)), cx = x => x < 780 ? x : 780 + (x - 780) * 0.3, kx = Math.min(k * 1.75, (w - u * 20) / 1176), ox = W / 2 - 588 * kx, oz = H / 2 - Z[JM] / 2 * k, T = (x, z) => [ox + cx(x) * kx, oz + z * k], sz = clamp(24 * k, u * 1.25, u * 1.9);
+  glass(x0, y0, w, h, u * 2, "rgba(8,30,24,.95)"); g.strokeStyle = "rgba(255,255,255,.3)"; g.lineWidth = u * 1.1; g.lineCap = "round"; g.beginPath(); for (const i of [1, 2]) { g.moveTo(...T(X[i], Z[0])); g.lineTo(...T(X[i], Z[JM])); } for (let j = 1; j < JM; j++) { g.moveTo(...T(X[0], Z[j])); g.lineTo(...T(X[3], Z[j])); } g.stroke(); { const w0 = g.lineWidth; g.lineWidth = w0 * 1.7; g.beginPath(); g.moveTo(...T(X[AX], Z[0])); g.lineTo(...T(X[AX], Z[JM])); g.moveTo(...T(X[0], Z[AZ])); g.lineTo(...T(X[3], Z[AZ])); g.stroke(); g.lineWidth = w0; } g.beginPath(); g.moveTo(...T(X[3], Z[1])); for (const q of hwp()) g.lineTo(...T(...q)); g.stroke(); rr(...T(X[0], Z[0]), 780 * kx, Z[JM] * k, 60 * k); g.stroke();
   g.strokeStyle = "#ffc52e"; g.lineWidth = u * 0.7; g.beginPath(); for (let q = run.s; q < (run.free ? Math.min(run.s + 700, run.path.len) : run.path.len); q += 8) g.lineTo(...T(...run.path.pts[pathAt(run.path, q)])); g.stroke();
   const by = {}; for (const f of run.free ? FS : run.path.stops) { const o = by[f.name] || (by[f.name] = { x: 0, z: 0, c: 0, w: 0, name: f.name }); o.x += f.x; o.z += f.z; o.c++; o.w += f.wait.length + (f.n || 0); }
   const done = []; for (const o of Object.values(by)) { const ex = o.x / o.c, ez = o.z / o.c, sd = done.some(q => Math.hypot(q[0] - ex, q[1] - ez) < 45) ? -1 : 1; done.push([ex, ez]); const hor = Z.some(z => Math.abs(z - o.z / o.c) < 12), [x, y] = T(o.x / o.c, o.z / o.c), n = run.onb.filter(p => run.free ? p.to === o.name : run.path.stops[p.dest].name === o.name).length; g.fillStyle = n ? "#d8322a" : "#e9f3ee"; g.beginPath(); g.arc(x, y, u * (n ? 1.15 : 0.7), 0, 7); g.fill(); if (n) txt(n, x, y, u * 1.5, "#fff"); const wt = run.free ? "  待" + o.w : "", hot = o.w > 4 ? "#ffc52e" : "#fff"; if (hor) { txt(o.name, x, y - sd * (sd > 0 ? u * 1.9 : u * 1.9), sz, hot, "center", 600); if (wt) txt(wt.trim(), x, y - sd * (u * 1.9 + sz * 1.15), sz * 0.95, hot, "center", 600); } else { txt(o.name, x + sd * u * 1.7, y - (wt ? sz * 0.55 : 0), sz, hot, sd > 0 ? "left" : "right", 600); if (wt) txt(wt.trim(), x + sd * u * 1.7, y + sz * 0.6, sz * 0.95, hot, sd > 0 ? "left" : "right", 600); } }
