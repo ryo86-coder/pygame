@@ -7589,6 +7589,10 @@ class EngineSound:
             "gutter": self._load_or_make("gutter_clank.wav", self._make_gutter),
             "carhit": self._load_or_make("car_hit.wav", self._make_carhit),   # 車どうしが当たる「ガツッ」   # 溝落としの「ガシャン」
             # --- ミッションごとの変速音 ---
+            "mt_up2": self._make_mt_shift2(0.13),     # スマホ版と同じ MT の音: スコッ → ガコッ + 重低音のコクッ
+            "mt_dn2": self._make_mt_shift2(0.16),
+            "seq_clack": self._make_clack2(2600, 95),  # スマホ版と同じシーケンシャルの「ガチッ」
+            "dct_clack": self._make_clack2(3200, 95),
             "mt_gate": self._load_or_make("mt_gate.wav", self._make_mt_gate),        # MT: ギアを抜く「カコッ」→ シンクロ「シャッ」→ 入る「コクッ」
             "seq_lever": self._load_or_make("seq_lever.wav", self._make_seq_lever),  # SEQ: ラチェットの「ガシャッ」
             "dog_clank": self._load_or_make("dog_clank.wav", self._make_dog_clank),  # SEQ: ドグが噛み合う金属音「ガキン」
@@ -8561,6 +8565,62 @@ class EngineSound:
                 print(filename, "の読み込みに失敗:", e)
         return maker()
 
+    # ---- スマホ版と同じ作り方のシフト音 (サイン波のノック + 帯域を絞ったノイズ) ----
+    @staticmethod
+    def _bandpass(x, f, q, sr):
+        w0 = 2 * math.pi * f / sr
+        alpha = math.sin(w0) / (2 * q)
+        b0, b2 = alpha, -alpha
+        a0, a1, a2 = 1 + alpha, -2 * math.cos(w0), 1 - alpha
+        y = [0.0] * len(x)
+        x1 = x2 = y1 = y2 = 0.0
+        for i, v in enumerate(x):
+            o = (b0 * v + b2 * x2 - a1 * y1 - a2 * y2) / a0
+            x2, x1, y2, y1 = x1, v, y1, o
+            y[i] = o
+        return y
+
+    def _knock_into(self, buf, t0, vol, tones, nf, nq, ndec, rng):
+        sr = self.SAMPLE_RATE
+        i0 = int(t0 * sr)
+        for f, dec, a in tones:
+            n = int(dec * 4 * sr)
+            ph = 0.0
+            for k in range(n):
+                t = k / sr
+                ff = f * (0.85 ** min(1.0, t / (dec * 3)))
+                ph += 2 * math.pi * ff / sr
+                env = min(1.0, t / 0.002) * math.exp(-t / dec * 2.3)
+                if i0 + k < len(buf):
+                    buf[i0 + k] += vol * a * env * math.sin(ph)
+        n = int(ndec * sr)
+        noise = self._bandpass([rng.uniform(-1, 1) for _ in range(n)], nf, nq, sr)
+        for k in range(n):
+            if i0 + k < len(buf):
+                buf[i0 + k] += vol * 0.9 * noise[k] * math.exp(-k / sr / ndec * 6.9)
+
+    def _make_mt_shift2(self, gap):
+        rng = random.Random(int(gap * 1000))
+        buf = [0.0] * int((gap + 0.2) * self.SAMPLE_RATE)
+        self._knock_into(buf, 0.0, 0.6, [(1150, 0.006, 0.5), (2300, 0.004, 0.25)], 2200, 1.2, 0.03, rng)        # スコッ
+        self._knock_into(buf, gap, 1.0, [(190, 0.018, 1.0), (430, 0.012, 0.6), (760, 0.007, 0.3)], 650, 1.4, 0.05, rng)   # ガコッ
+        self._knock_into(buf, gap + 0.004, 1.5, [(72, 0.03, 1.0), (110, 0.02, 0.55)], 160, 1.0, 0.04, rng)     # コクッ
+        pk = max(1e-6, max(abs(v) for v in buf))
+        return self._to_sound([v / pk * 0.9 for v in buf])
+
+    def _make_clack2(self, bright, low):
+        rng = random.Random(bright)
+        sr = self.SAMPLE_RATE
+        n = int(0.13 * sr)
+        noise = self._bandpass([rng.uniform(-1, 1) for _ in range(n)], bright, 1.6, sr)
+        buf, ph = [], 0.0
+        for k in range(n):
+            t = k / sr
+            ph += 2 * math.pi * low * (0.47 ** min(1.0, t / 0.09)) / sr
+            buf.append(noise[k] * math.exp(-t / 0.045 * 6.9) + 0.9 * math.sin(ph) * math.exp(-t / 0.11 * 6.9))
+        pk = max(1e-6, max(abs(v) for v in buf))
+        return self._to_sound([v / pk * 0.9 for v in buf])
+
     # ---- 効果音 (仮の合成音) ----
     def _synth(self, length, func):
         sr = self.SAMPLE_RATE
@@ -8829,9 +8889,9 @@ class EngineSound:
                 self._play("crackle", 0.45)
             return
         if tr == "mt":
-            self._play("mt_gate", 0.9)        # レバーの「カコッ」
+            self._play("mt_up2" if direction > 0 else "mt_dn2", 1.0)   # スコッ → ガコッ (+ コクッ)
         elif tr == "seq":
-            self._play("seq_lever", 0.7)
+            self._play("seq_clack", 1.0)   # ガチッ
             if direction > 0 and thr > 0.5:
                 self._play("seq_cut", min(1.0, 0.7 + 0.3 * thr + 0.1 * self.exhaust_level))   # 全開のままのフラットシフト
                 # 点火カットで排気が「パンッ」(レース用は純正マフラーでも出る)
@@ -8842,7 +8902,7 @@ class EngineSound:
                 self.seq_crackle = 0.6   # 自動ブリッピングの後、しばらく「パチパチ」
         elif tr == "dct":
             self._play("paddle", 0.55)
-            self._play("dct_actuator", 0.6)       # クラッチを動かす装置の「カチャ」
+            self._play("dct_clack", 0.45)
             if direction > 0 and thr > 0.45:
                 self._play("dct_brap", 0.4 + 0.5 * thr)
             elif direction < 0:
@@ -8856,12 +8916,11 @@ class EngineSound:
     def _play_engage(self, dv):
         """ギアがつながった瞬間の音。ショック (dv) が大きいほど大きい"""
         tr = self.trans
-        if tr == "mt":
-            self._play("mt_engage", 0.25)          # ギアが入りきる音 (レバーの「カコッ」の後ろで小さく)
-            self._play("thunk", clamp(0.25 + abs(dv) * 1.3, 0.0, 1.0))
+        if tr == "mt":   # ガコッ・コクッはシフトの音に入っている。雑につないだときだけ駆動系のショック
+            if abs(dv) > 0.15:
+                self._play("thunk", clamp(abs(dv) * 1.3, 0.0, 1.0))
         elif tr == "seq":
-            self._play("dog_clank", clamp(0.45 + abs(dv) * 1.2, 0.0, 1.0))
-            self._play("thunk", clamp(0.3 + abs(dv) * 1.3, 0.0, 1.0))
+            self._play("thunk", clamp(0.2 + abs(dv) * 1.3, 0.0, 1.0))
         elif tr == "dct":
             self._play("dct_clutch", 0.45)
             self._play("dct_actuator", 0.35)
