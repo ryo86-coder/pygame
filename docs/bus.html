@@ -57,6 +57,7 @@ details ul{margin:0;padding-left:1.2em}a{color:#ffd34d}
   <fieldset class="wide"><legend>モード</legend><div class="seg" data-k="game"></div></fieldset>
   <fieldset class="wide"><legend>車両</legend><div class="seg" data-k="bus"></div></fieldset>
   <fieldset class="wide" id="routef"><legend>系統</legend><div class="seg" data-k="route"></div></fieldset>
+  <fieldset class="wide" id="startf"><legend>スタート地点</legend><div class="seg" data-k="start"></div></fieldset>
   <fieldset><legend>運転</legend><div class="seg" data-k="mode"></div></fieldset>
   <fieldset><legend>時間帯</legend><div class="seg" data-k="tod"></div></fieldset>
   <fieldset><legend>天気 / 画質</legend><div style="display:flex;gap:14px"><div class="seg" data-k="rain" style="flex:1"></div><div class="seg" data-k="gfx" style="flex:1"></div></div></fieldset>
@@ -77,8 +78,9 @@ details ul{margin:0;padding-left:1.2em}a{color:#ffd34d}
     <li>大通りは片側 2 車線。停留所は歩道側の車線、右折は手前で中央側の車線へ。</li>
     <li>高速道路は街の東から空港まで。入口と出口の料金所は 20 km/h 以下で通る。フリーモードでは料金がかかる。</li>
     <li>タクシー: 停留所で 1 組ずつ乗せ、ナビの黄色い線に沿って行き先まで送る。</li>
+    <li>スポーツ MT: 見どころ 3 か所を回るツアー。1 か所ごとに 3,000 円 + 距離分。乗り心地がよいほど高くなる。</li>
     <li>MT: 回転計を見てシフト ▲▼ (X/Z キー)。発進は 1〜2 速。</li>
-    <li>信号・制限速度 (街 40・高速 80 km/h)・曲がるときのウインカー・横断歩道の歩行者に注意。</li>
+    <li>信号・制限速度 (街 60・高速 100 km/h)・曲がるときのウインカー・横断歩道の歩行者に注意。</li>
     <li>止まってほしい人も待っている人もいない停留所は通過してよい。</li>
     <li>キーボード: W/S アクセル・ブレーキ、←→ ハンドル、Q/E ウインカー、スペース ドア、R 後退、K ニーリング、H 警笛、V 視点、M 地図、O 自動運転、P 一時停止</li>
   </ul></details>
@@ -91,6 +93,6 @@ details ul{margin:0;padding-left:1.2em}a{color:#ffd34d}
 <div id="res" class="scr"><div class="card"><div class="rank"><b id="rk">A</b><div><h1 id="rt">運行終了</h1><p id="rs" style="margin:0"></p></div></div><div id="rb"></div><div id="rl"></div><button class="go" id="again">もう一度</button><button class="go sub" id="tomenu">メニューへ</button></div></div>
 <div id="err" role="alert"></div>
 <script src="lib/three.min.js"></script>
-<script src="bus.js?v=2026-12-29e"></script>
+<script src="bus.js?v=2026-12-29f"></script>
 </body>
 </html>
