@@ -17,6 +17,7 @@ canvas{display:block;position:fixed;left:0;top:0;touch-action:none}
 </head>
 <body>
 <canvas id="c"></canvas><div id="sa"></div>
+<a id="busLink" href="bus.html" style="display:none;position:fixed;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));z-index:2;padding:12px 18px;border-radius:12px;background:#1c7d56;color:#fff;font:bold 15px sans-serif;text-decoration:none;touch-action:manipulation">バス運行シミュレーター</a>
 <div id="rot">📱↻<br>横向きにしてください</div>
 <script>
 "use strict";
@@ -1732,6 +1733,7 @@ function frame(now) {
   requestAnimationFrame(frame);   // 先に次のフレームを頼む: 途中でエラーが出ても止まらない
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   try {
+    { const d = !started && menu === "title" ? "block" : "none", b = document.getElementById("busLink"); if (b.style.display !== d) b.style.display = d; }
     if (!started) menuScreen();
     else {
       acc += dt; const h = 1 / 120; let n = 0;
