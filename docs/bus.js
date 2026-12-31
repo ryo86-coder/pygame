@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-31b";
+const VER = "2026-12-31c";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -838,9 +838,10 @@ function buildStops(path) {
     const t = tx[s.name] || (tx[s.name] = canvasTex(256, 384, (c, w, h) => { c.clearRect(0, 0, w, h); c.fillStyle = "#1f8a5a"; c.beginPath(); c.arc(128, 112, 108, 0, 7); c.fill(); c.fillStyle = "#fff"; c.beginPath(); c.arc(128, 112, 92, 0, 7); c.fill(); c.fillStyle = "#1f8a5a"; c.fillRect(20, 84, 216, 56); c.fillStyle = "#fff"; c.font = "bold 40px " + JP; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(s.name, 128, 113, 204); c.fillStyle = "#1f8a5a"; c.font = "bold 24px " + JP; c.fillText("桜台バス", 128, 60); c.fillStyle = "#f6f6f0"; c.fillRect(30, 232, 196, 146); c.fillStyle = "#555"; for (let k = 0; k < 9; k++) c.fillRect(42, 246 + k * 14, 60 + ((k * 37) % 100), 5); }));
     const sg = new T3.Mesh(new T3.PlaneGeometry(0.9, 1.35), new T3.MeshLambertMaterial({ map: t, side: T3.DoubleSide, alphaTest: 0.4, emissive: 0x333333 })); sg.position.set(x, 2.15, z); sg.rotation.y = -s.th; stopGrp.add(sg);
     // 屋根とベンチ
-    const a = P(-9.5, 2.6), b = P(-4.5, 2.7), c1 = P(-9.5, 1.1), mn = (p, q) => [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])];
-    let r = mn(c1, b); G.box(r[0], 2.65, r[1], r[2], 2.78, r[3], C("#3f7d68")); r = mn(P(-9.4, 2.55), P(-4.6, 2.62)); G.box(r[0], 0.5, r[1], r[2], 2.3, r[3], C("#bcd3d6")); r = mn(P(-9, 2.05), P(-5, 2.45)); G.box(r[0], 0.5, r[1], r[2], 0.6, r[3], C("#a8764a"));
-    for (const [f, l] of [[-9.4, 2.6], [-4.6, 2.6], [-9.4, 1.2], [-4.6, 1.2]]) { const p = P(f, l); G.box(p[0] - 0.04, 0.1, p[1] - 0.04, p[0] + 0.04, 2.7, p[1] + 0.04, C("#5a6a66")); }
+    const obx = (f0, f1, l0, l1, y0, y1, c) => { const q = (f, l, y) => { const [x, z] = P(f, l); return [x, y, z]; }, dv = s.d, lv = s.l, fc = (a, b, c1, d1, n) => { const e = b.map((v, k) => v - a[k]), g = c1.map((v, k) => v - a[k]), w = (e[1] * g[2] - e[2] * g[1]) * n[0] + (e[2] * g[0] - e[0] * g[2]) * n[1] + (e[0] * g[1] - e[1] * g[0]) * n[2]; w >= 0 ? G.quad(a, b, c1, d1, n, null, c) : G.quad(a, d1, c1, b, n, null, c); };   // 道の向きに合わせた箱
+      for (const [f, k] of [[f0, -1], [f1, 1]]) fc(q(f, l0, y0), q(f, l1, y0), q(f, l1, y1), q(f, l0, y1), [dv[0] * k, 0, dv[1] * k]); for (const [l, k] of [[l0, -1], [l1, 1]]) fc(q(f0, l, y0), q(f1, l, y0), q(f1, l, y1), q(f0, l, y1), [lv[0] * k, 0, lv[1] * k]); for (const [y, k] of [[y0, -1], [y1, 1]]) fc(q(f0, l0, y), q(f1, l0, y), q(f1, l1, y), q(f0, l1, y), [0, k, 0]); };
+    obx(-9.5, -4.5, 1.1, 2.7, 2.65, 2.78, C("#3f7d68")); obx(-9.4, -4.6, 2.55, 2.62, 0.5, 2.3, C("#bcd3d6")); obx(-9, -5, 2.05, 2.45, 0.5, 0.6, C("#a8764a"));
+    for (const f of [-9.4, -4.6]) for (const l of [2.6, 1.2]) obx(f - 0.04, f + 0.04, l - 0.04, l + 0.04, 0.1, 2.7, C("#5a6a66"));
     // 路面の「バス停」
     const rp = P(-13.5, -1.65), rt = tx._r || (tx._r = canvasTex(128, 256, (c) => { c.fillStyle = "#f2c230"; c.font = "bold 104px " + JP; c.textAlign = "center"; c.textBaseline = "middle"; c.save(); c.scale(1, 0.8); c.fillText("バ", 64, 52); c.fillText("ス", 64, 160); c.fillText("停", 64, 268); c.restore(); }));
     const rm = new T3.Mesh(new T3.PlaneGeometry(1.9, 5), new T3.MeshLambertMaterial({ map: rt, transparent: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 })); rm.position.set(rp[0], 0.014, rp[1]); rm.rotation.set(-Math.PI / 2, 0, -s.th, "YXZ"); rm.rotation.order = "YXZ"; rm.rotation.y = -s.th; rm.rotation.z = 0; rm.receiveShadow = true; stopGrp.add(rm);
@@ -1173,7 +1174,7 @@ function whereAmI() {
   return null;
 }
 // 夜行・高速・観光バスは、どの乗り場にも 15〜20 人が待つ
-const GN = () => 15 + Math.floor(Math.random() * 6), spotW = (s, q) => { const f = -0.7 - (q % 9) * 0.75, l = 1.15 + Math.floor(q / 9) * 0.7; return [s.x + s.d[0] * f + s.l[0] * l, s.z + s.d[1] * f + s.l[1] * l]; };
+const GN = () => 15 + Math.floor(Math.random() * 6), spotW = (s, q) => { const f = -0.7 - (q % 9) * 0.75, l = 1.05 + Math.floor(q / 9) * 0.55; return [s.x + s.d[0] * f + s.l[0] * l, s.z + s.d[1] * f + s.l[1] * l]; };
 function waiter(s, q) { const [wx, wz] = spotW(s, q), old = Math.random() < 0.22, p = person({ x: wx, z: wz, th: s.th + Math.PI / 2 + (Math.random() - 0.5), old, sp: old ? 0.65 : 1.2 + Math.random() * 0.4 }); if (old) p.c[2] = C("#c9c7c2"); return p; }
 const sdOK = (x, z) => { if (x > GATE - 20 && x < HX1 + 20) return false; const d = roadDist(x, z); return d < -0.8 && d > -3.2; };
 function placeBus(s) {
