@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-31d";
+const VER = "2026-12-31e";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -1612,7 +1612,7 @@ function updateCam(dt, snap) {
   if (updateCam.v !== v) { updateCam.v = v; snap = true; updateCam.q = -1; } camT += dt; cockpit.visible = true;
   if (v === 0 || v === 2) {
     if (cam.parent !== body) body.add(cam); cam.up.set(0, 1, 0); look += ((v === 0 ? wheel.angle / WMAX * 0.42 * clamp(1.4 - Math.abs(b.v) / 9, 0.2, 1) : 0) - look) * clamp(dt * 3, 0, 1);
-    if (v === 0) { const E = BT.eye || [0.6, 2.08, 5.95]; cam.position.set(E[0], E[1], -E[2]); cam.rotation.set(port ? -0.24 : BT.taxi ? -0.15 : BT.small ? -0.2 : -0.24, 0.12 - look, 0, "YXZ"); cam.fov = port ? 84 : BT.taxi ? 66 : 62; } else { const E = BT.cab || [0.12, 2.12, -2.35]; cam.position.set(E[0], E[1], -E[2]); cam.rotation.set(-0.16, 0, 0, "YXZ"); cam.fov = port ? 82 : 62; }
+    if (v === 0) { const E = BT.eye || [0.6, 2.08, 5.95]; cam.position.set(E[0], E[1], -E[2]); cam.rotation.set(port ? -0.09 : BT.taxi ? -0.15 : BT.small ? -0.2 : -0.24, 0.12 - look, 0, "YXZ"); cam.fov = port ? 84 : BT.taxi ? 66 : 62; } else { const E = BT.cab || [0.12, 2.12, -2.35]; cam.position.set(E[0], E[1], -E[2]); cam.rotation.set(-0.16, 0, 0, "YXZ"); cam.fov = port ? 82 : 62; }
   } else {
     if (cam.parent) { scene.attach(cam); cam.removeFromParent(); snap = true; } cam.rotation.order = "XYZ"; cam.fov = port ? 66 : 50;
     const z = BT.sc || 1; if (v === 1) { P(-13.5 * z, 0.4, 6.1 * (0.3 + 0.7 * z), eye); P(9, 0, 1.4, aim); } else if (v === 3) { P(-6.5 * z, -3.6 * (0.3 + 0.7 * z), 3.0 * (0.35 + 0.65 * z), eye); P(6 * z, -0.8, 0.9, aim); }
