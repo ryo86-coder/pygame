@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-31f";
+const VER = "2026-12-31g";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -262,7 +262,7 @@ function stepShuto(dt) {
 function shWall(b, dt) {
   let pen = 0, side = 0; const q = scNear(b.x, b.z); if (!q) return recover(); for (const [f, x] of [[FR, -BW], [FR, BW], [RE, -BW], [RE, BW]]) { const n = scNear(...local(f, x)); if (!n) continue; const l = -scW(n.i) - n.o, r = n.o - SC.wr[n.i]; if (l > pen) { pen = l; side = 1; } if (r > pen) { pen = r; side = -1; } }
   if (!pen) return; b.x += Math.cos(q.th) * side * (pen + 0.02); b.z += Math.sin(q.th) * side * (pen + 0.02); let d = Math.atan2(Math.sin(b.th - q.th), Math.cos(b.th - q.th)); const rv = Math.abs(d) > Math.PI / 2; if (rv) d = Math.atan2(Math.sin(d + Math.PI), Math.cos(d + Math.PI));
-  if (d * side * (rv ? -1 : 1) < 0) b.th -= d * Math.min(1, dt * 9); if (Math.abs(b.v) > 1) { if (ding("wall", 1.2)) { b.v *= 1 - Math.min(0.5, 0.06 + Math.abs(d) * 1.6); fx("bump", 0.9, 0.7); b.rv += side * 0.15; run.hype = (run.hype || 0) * 0.5; lose("safe", 10, "壁に接触", 3); } b.v -= Math.sign(b.v) * 4 * dt; }
+  if (d * side * (rv ? -1 : 1) < 0) b.th -= d * Math.min(1, dt * 9); if (Math.abs(b.v) > 1) { if (ding("wall", 1.2)) { b.v *= 1 - Math.min(0.5, 0.06 + Math.abs(d) * 1.6); fx("bump", 0.9, 0.7); b.rv += side * 0.15; if (!BT.tour) run.hype = (run.hype || 0) * 0.5; lose("safe", 10, "壁に接触", 3); } b.v -= Math.sign(b.v) * 4 * dt; }
 }
 const scI = (x, z) => { let m = 1e12, k = 0; for (let i = 0; i < SC.N; i += 10) { const d = (SC.p[i][0] - x) ** 2 + (SC.p[i][1] - z) ** 2; if (d < m) { m = d; k = i; } } return k; };
 function buildShuto(facade, sign0, asph, white) {
@@ -1221,9 +1221,9 @@ const ding = (k, sec) => { if ((run.cd[k] || 0) > run.t) return false; run.cd[k]
 function comf(v, text) {
   if (run.over || !run.onb.length) return; const c = run.comfort; run.comfort = clamp(c + v, 0, 100); run.cSeg += run.comfort - c; run.cLast = { v, text, t: run.t };
 }
-function jolt(v) { if (run.over || !run.onb.length) return; run.cAcc += v; if (run.cAcc >= 1) { run.cAcc -= 1; comf(-1, "揺れ"); } }   // 細かい揺れは 1 点たまるごとに引く
+function jolt(v) { if (BT.tour || run.over || !run.onb.length) return; run.cAcc += v; if (run.cAcc >= 1) { run.cAcc -= 1; comf(-1, "揺れ"); } }   // 細かい揺れは 1 点たまるごとに引く
 const shortC = t => t.split("。")[0];
-function lose(kind, pts, text, sec) { if (kind === "comfort" && !run.onb.length) return; if (run.over || !ding(text, sec || 4)) return; if (kind === "comfort") { pts = Math.max(1, Math.round(pts)); comf(-pts, shortC(text)); } else run[kind] = Math.max(0, run[kind] - pts); run.bad = true; if (!run.demo) { let m = kind === "comfort" ? ` 乗り心地 −${pts}` : ""; if (run.free && kind === "safe") { const v = pts * 50; run.fine += v; rec("cost", v); ST.yen = Math.max(0, ST.yen - v); m = " −" + yen(v); } say(text + m, "bad"); run.log.push(text); } }
+function lose(kind, pts, text, sec) { if (BT.tour) return; if (kind === "comfort" && !run.onb.length) return; if (run.over || !ding(text, sec || 4)) return; if (kind === "comfort") { pts = Math.max(1, Math.round(pts)); comf(-pts, shortC(text)); } else run[kind] = Math.max(0, run[kind] - pts); run.bad = true; if (!run.demo) { let m = kind === "comfort" ? ` 乗り心地 −${pts}` : ""; if (run.free && kind === "safe") { const v = pts * 50; run.fine += v; rec("cost", v); ST.yen = Math.max(0, ST.yen - v); m = " −" + yen(v); } say(text + m, "bad"); run.log.push(text); } }
 
 // ----- 乗り降り -----
 function freeSeat() { for (let i = 0; i < SEATS.length; i++) if (!run.onb.some(p => p.seat === i) && Math.random() < 0.5) return i; return SEATS.findIndex((_, i) => !run.onb.some(p => p.seat === i)); }
@@ -1349,7 +1349,7 @@ function settle() {   // 燃料代と走行距離を記録する
 function freeEnd() {
   settle(); ST.trips++; rec("trips", 1); const cost = run.used * FUEL[cfg.bus], pr = run.fare - cost - run.fine - (run.toll || 0), nb = pr > ST.best; if (nb) ST.best = Math.round(pr); saveST(); run.over = true;
   $("rk").textContent = "￥"; $("rt").textContent = "利益 " + yen(pr) + (nb ? "  自己ベスト" : ""); $("rs").textContent = `フリーモード・${BT.name}　輸送 ${run.carried} 人　営業 ${Math.floor(run.t / 60)} 分　走行 ${(run.dist / 1000).toFixed(1)} km`;
-  const mx = Math.max(run.fare, cost, run.fine, 1); $("rb").innerHTML = [["売上", run.fare], ["燃料代", cost], ["高速料金", run.toll || 0], ["罰金", run.fine]].map(([n, v]) => `<div class="bar"><span>${n}</span><i style="--w:${v / mx * 100}%"></i><span>${yen(v)}</span></div>`).join("");
+  const mx = Math.max(run.fare, cost, run.fine, 1); $("rb").innerHTML = [["売上", run.fare], ["燃料代", cost], ["高速料金", run.toll || 0], ["罰金", run.fine]].filter(q => !BT.tour || q[0] !== "罰金").map(([n, v]) => `<div class="bar"><span>${n}</span><i style="--w:${v / mx * 100}%"></i><span>${yen(v)}</span></div>`).join("");
   $("rl").textContent = `所持金 ${yen(ST.yen)}　総走行距離 ${odo().toFixed(1)} km`; setState("res");
 }
 function finish() {
