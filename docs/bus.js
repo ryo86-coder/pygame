@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-31g";
+const VER = "2026-12-31h";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -238,11 +238,12 @@ function shutoPath() {   // 自分の走る道筋: 左車線を 2 周ぶん。PA
   P.off = off; return SHP = P;
 }
 const shCnt = () => run.lap * PAS.length + run.idx;
+const fillUp = () => { if (BT.yako) while (run.onb.length < CAP) seatIn(person({ inBus: true }), true); };   // 夜行バスは、始発から満席
 function startShuto() {
   SHU = true; useCourse(cfg.start); setDims(cfg.bus); for (const f of PAS) { f.wait.length = 0; f.ann = false; } buildBus(cfg.bus); buildStops({ stops: PAS }); drawLed(BT.taxi ? { num: "", dest: "空車" } : { num: "自由", dest: CO.name }); people.length = 0; walkers = []; toasts = []; simT = Math.random() * CYC;
   run = Object.assign(NEWRUN(), { free: true, shuto: true, lap: 0, route: { name: CO.name }, path: shutoPath() }); for (const s of run.path.stops) { s.tgt = s.s - DF; s.r = null; }
   for (const f of PAS) for (let q = 0, n = BT.grp ? GN() : 3 + Math.floor(Math.random() * 3); q < n; q++) f.wait.push(waiter(f, q));
-  run.idx = CO.st === undefined ? 1 : CO.st; run.s = run.path.stops[run.idx].tgt; bus.kn = 0; wheel.angle = 0; placeBus(run.s); run.ps = run.s; JAM = null; JT = cfg.jam === "heavy" ? 6 : 40; spawnCars(TOD[cfg.tod].cars * CO.cars, [bus.x, bus.z]); applyLook(); view = 0; setDoor(true);
+  run.idx = CO.st === undefined ? 1 : CO.st; run.s = run.path.stops[run.idx].tgt; bus.kn = 0; wheel.angle = 0; placeBus(run.s); run.ps = run.s; JAM = null; JT = cfg.jam === "heavy" ? 6 : 40; spawnCars(TOD[cfg.tod].cars * CO.cars, [bus.x, bus.z]); applyLook(); view = 0; fillUp(); setDoor(true);
   const t = CO.toll[BT.small ? 0 : 1]; run.toll = t; rec("cost", t); ST.yen = Math.max(0, ST.yen - t); announce(CO.say + "へ、ようこそ。"); if (t) say("通行料 −" + yen(t), "");
 }
 // お客さんのテンション (0〜1): 60 km/h から上がりはじめ、200 km/h 近くで最高 (コースごとに CO.hy)。高いほど、1 m ごとの運賃が増える
@@ -483,7 +484,7 @@ const rec = (k, v) => { recOf(cfg.bus, run.free ? "free" : "route")[k] += v; };
 const saveST = () => save("bus_stat", ST), yen = v => (Math.round(v) || 0).toLocaleString() + " 円", odo = () => Object.values(ST.km).reduce((a, b) => a + b, 0);
 const UPS = [["power", "パワーアップ", "加速が 1 段ごとに 12% 強く", 6000], ["susp", "やわらかサスペンション", "乗り心地が下がりにくい", 5000], ["door", "すばやい乗り降り", "乗り降りの時間が短く", 4000], ["ad", "広告ラッピング", "運賃収入が 1 段ごとに 10% 増える", 8000], ["seat", "座席の改良", "待っているお客さんが増える", 7000]];
 const up = k => ST.up[k] || 0, upCost = (k, c) => c * (up(k) + 1) * (up(k) + 1);
-const FUEL = { micro: 150, taxi: 170, cvt: 170, gc8: 185, r32: 185, eg6: 185, s15: 185, usa: 150, mci: 150, diesel: 150, dmt: 150, poncho: 150, hyb: 150, coach: 150, yako: 150, cmt: 150, deck: 150, ev: 30, fc: 1650 };   // 1 L / 1 kWh / 1 kg の値段 (目安)
+const FUEL = { micro: 150, taxi: 170, cvt: 170, gc8: 185, r32: 185, eg6: 185, s15: 185, usa: 150, mci: 150, diesel: 150, dmt: 150, poncho: 150, hyb: 150, coach: 150, yako: 150, yakod: 150, cmt: 150, deck: 150, ev: 30, fc: 1650 };   // 1 L / 1 kWh / 1 kg の値段 (目安)
 function earn(v, why) { if (!run || run.demo) return; if (run.auto) v *= 0.5; v = Math.round(v / 10) * 10; run.fare += v; ST.yen += v; rec("fare", v); if (why) say(why + " +" + yen(v), "good"); }
 
 // ---------- 設定 ----------
@@ -501,7 +502,8 @@ const BUSES = {
   s15: { name: "日産 シルビア (S15) カスタム 6速MT", note: "2.0L SR20 大型ターボ・約450馬力・FR", main: "#5b2a91", sub: "#17181c", wc: 0xb98a3a, empty: 1200, unit: "L", tank: 65, dec: 2, small: "taxi", taxi: true, tour: true, cap: 2, one: true, lo: 150, ef: 2.6, vmax: 74, dm: 0.68, sc: 0.52, card: "s15_tuned", cc: 2.0, mt: [3.32, 1.9, 1.31, 1.0, 0.84, 0.71], r: 0.315, cd: 0.7, fmax: 11200, grip: 2.0, shape: "silvia", dims: [2.53, 3.4, -1.04, 0.9, 0.95, 0.95], eye: [0.36, 1.2, 0.83], cab: [0, 1.18, -0.35] },
   hyb: { name: "日野 ブルーリボン ハイブリッド", note: "ディーゼル+モーター・6速AMT", main: "#2a8fd0", sub: "#bfe34a", look: "hyb", gr: [4.6, 2.75, 1.75, 1.2, 0.9, 0.68], dl: 5.1, ax: 9, tqk: 1.12, hv: 150, empty: 8300, unit: "L", tank: 160, dec: 2 },
   coach: { name: "三菱ふそう エアロエース 8速AMT", note: "高速バス・7.7L ディーゼルターボ", main: "#e9edf0", sub: "#1f4fa8", look: "coach", gr: [5.6, 3.6, 2.4, 1.7, 1.28, 1, 0.8, 0.66], dl: 7.7, ax: 11, tqk: 1.25, dims: [5.3, 7.6, -4.2, 1.25, 6.7, 6.7], grp: true, one: true, cap: 45, fk: 1.9, cd: 4.6, vmax: 38, fmax: 19000, empty: 11800, unit: "L", tank: 400, dec: 2 },
-  yako: { name: "三菱ふそう エアロクィーン 夜行バス 8速AMT", note: "3 列独立シート・カーテンつき・7.7L ディーゼルターボ。夜は運賃 +40%", main: "#1c2550", sub: "#d9b45a", look: "coach", yako: true, grp: true, gr: [5.6, 3.6, 2.4, 1.7, 1.28, 1, 0.8, 0.66], dl: 7.7, ax: 12, tqk: 1.25, dims: [5.3, 7.6, -4.2, 1.25, 6.7, 6.7], one: true, cap: 27, fk: 3.2, cd: 4.9, vmax: 38, fmax: 19000, empty: 12600, unit: "L", tank: 430, dec: 2 },
+  yako: { name: "三菱ふそう エアロクィーン 夜行バス 8速AMT", note: "3 列独立シート・カーテンつき・7.7L ディーゼルターボ。夜は運賃 +40%", main: "#1c2550", sub: "#d9b45a", look: "coach", cab: [-0.47, 2.32, -3.3], yako: true, grp: true, gr: [5.6, 3.6, 2.4, 1.7, 1.28, 1, 0.8, 0.66], dl: 7.7, ax: 12, tqk: 1.25, dims: [5.3, 7.6, -4.2, 1.25, 6.7, 6.7], one: true, cap: 27, fk: 3.2, cd: 4.9, vmax: 38, fmax: 19000, empty: 12600, unit: "L", tank: 430, dec: 2 },
+  yakod: { name: "三菱ふそう エアロキング 2階建て夜行バス 8速AT", note: "3 列独立シート 57 席・12.9L ディーゼルターボ。最初から満席。夜は運賃 +40%", main: "#16204f", sub: "#d9b45a", look: "king", yako: true, grp: true, pit: 0.9, gr: [5.6, 3.6, 2.4, 1.7, 1.28, 1, 0.78, 0.62], dl: 12.9, ax: 14, tqk: 2, dims: [5.3, 7.6, -4.2, 1.25, 6.7, 6.7], one: true, cap: 57, fk: 3.2, cd: 5.8, vmax: 40, fmax: 27000, cab: [-0.47, 4.42, -3.4], empty: 15500, unit: "L", tank: 480, dec: 2 },
   cmt: { name: "日野 セレガ 6速MT", note: "観光バス・12.9L ディーゼルターボ", main: "#7a1f3a", sub: "#e6c46a", look: "coach", dl: 12.9, ax: 11, tqk: 1.6, mt: [6.1, 3.7, 2.25, 1.45, 1, 0.72], dims: [5.3, 7.6, -4.2, 1.25, 6.7, 6.7], grp: true, one: true, cap: 45, fk: 2, cd: 4.6, vmax: 40, fmax: 21000, empty: 12800, unit: "L", tank: 400, dec: 2 },
   deck: { name: "2階建て オープンバス 7速AT", note: "屋根なしの観光バス・10.5L ディーゼルターボ", main: "#c81e2b", sub: "#f7f3e6", look: "deck", grp: true, cab: [0, 4.75, -2.5], dl: 10.5, ax: 8, tqk: 1.4, fun: 3, one: true, dims: [5.3, 7.6, -2.9, 1.25, 6.7, 6.7], cap: 50, fk: 2.2, cd: 6.4, vmax: 33, fmax: 20000, empty: 11500, unit: "L", tank: 300, dec: 2 },
   usa: { name: "アメリカ 改造スクールバス 6速AT", note: "18L 巨大ツインターボ・約2000馬力。むき出しエンジンと直管マフラー", main: "#f2a900", sub: "#15171a", small: "school", wild: true, grp: true, fun: 4, tqk: 4.2, pit: 0.8, gr: [3.5, 2.1, 1.4, 1, 0.72, 0.5], dl: 18, ax: 8, one: true, cap: 40, fk: 2.4, lo: 2200, cd: 5, vmax: 62, fmax: 42000, grip: 1.35, r: 0.5, dims: [5.3, 7.3, -3.6, 1.22, 4.35, 4.35], mf: 5, eye: [0.5, 2.15, 3.72], cab: [0.1, 2.05, -2.6], sc: 0.85, empty: 9000, unit: "L", tank: 380, dec: 2 },
@@ -874,13 +876,16 @@ function buildBus(kind) {
   engM = null; flameM = [];
   const white = C(BT.us ? "#d5dade" : "#f4f3ec"), green = C(PAINT[TU.col] || BT.main), lime = C(BT.sub), blk = C("#1d2226"), grey = C("#8c9296"), G = new Geo(), IN = new Geo(), bx = (ge, f0, f1, x0, x1, y0, y1, c) => ge.box(x0, y0, -f1, x1, y1, -f0, c);
   const side = (x, f0, f1, y0, y1, c, ge) => bx(ge || G, f0, f1, x < 0 ? -BW : BW - 0.06, x < 0 ? -BW + 0.06 : BW, y0, y1, c);
-  const LK = BT.look, CH = LK === "coach", panels = BT.one ? [[-1, RE, DOOR_F[0]], [-1, DOOR_F[1], FR], [1, RE, FR]] : [[-1, RE, DOOR_M[0]], [-1, DOOR_M[1], DOOR_F[0]], [-1, DOOR_F[1], FR], [1, RE, FR]];
+  const LK = BT.look, CH = LK === "coach" || LK === "king", panels = BT.one ? [[-1, RE, DOOR_F[0]], [-1, DOOR_F[1], FR], [1, RE, FR]] : [[-1, RE, DOOR_M[0]], [-1, DOOR_M[1], DOOR_F[0]], [-1, DOOR_F[1], FR], [1, RE, FR]];
   for (const [x, a, b] of panels) { side(x, a, b, 0.32, 0.72, green); side(x, a, b, 0.72, 0.82, lime); side(x, a, b, 0.82, 1.28, CH || LK === "deck" ? green : white); if (CH) side(x, a, Math.min(b, 5.6), 1.28, 1.52, lime); }
   for (const x of [-1, 1]) side(x, RE, FR, 2.42, 2.95, white);
   for (const x of [-1, 1]) for (const f of [RE, -1.3, 0.35, 1.9, 3.4, 4.75, 6.05, 7.22]) side(x, f, f + 0.12, 1.28, 2.42, blk);
   bx(G, RE, FR, -BW, BW, 2.95, 3.02, white); 
   if (RE < -4) for (const x of [-1, 1]) side(x, -2.9, -2.78, 1.28, 2.42, blk);
-  if (CH) { bx(G, RE + 0.1, FR - 0.5, -BW + 0.08, BW - 0.08, 3.02, 3.34, white); bx(G, RE + 0.4, 5.4, -BW + 0.07, BW - 0.07, 3.1, 3.2, green); for (const x of [-1, 1]) for (const f of [1.2, 2.5, 3.8]) bx(G, f, f + 1.2, x < 0 ? -BW - 0.012 : BW, x < 0 ? -BW : BW + 0.012, 0.42, 0.98, C("#cfd4d6")); }   // 高速バス: 高い屋根と床下のトランク
+  if (LK === "king") {   // 2 階建て夜行バス: 窓のある 2 階と、金色の線
+    bx(G, RE, FR, -BW, BW, 3.02, 3.08, C("#3a3f55")); for (const x of [-1, 1]) { side(x, RE, FR, 3.08, 3.62, green); side(x, RE, FR, 3.62, 3.68, lime); side(x, RE, FR, 4.42, 4.72, green); for (let f = RE; f < FR; f += 1.47) side(x, f, f + 0.1, 3.68, 4.42, blk); side(x, FR - 0.1, FR, 3.68, 4.42, blk); }
+    bx(G, RE, RE + 0.06, -BW, BW, 3.08, 4.72, green); bx(G, RE - 0.01, RE + 0.02, -0.9, 0.9, 3.75, 4.35, blk); bx(G, FR - 0.07, FR, -BW, BW, 3.02, 3.62, green); bx(G, FR - 0.07, FR + 0.005, -BW, BW, 3.62, 3.68, lime); bx(G, FR - 0.07, FR, -BW, BW, 4.42, 4.72, green); bx(G, RE, FR, -BW, BW, 4.72, 4.79, white); bx(G, -2.6, 0.4, -0.75, 0.75, 4.79, 4.94, C("#dfe0dc")); for (const x of [-1, 1]) for (const f of [1.2, 2.5, 3.8]) bx(G, f, f + 1.2, x < 0 ? -BW - 0.012 : BW, x < 0 ? -BW : BW + 0.012, 0.42, 0.98, C("#28305a")); }
+  else if (CH) { bx(G, RE + 0.1, FR - 0.5, -BW + 0.08, BW - 0.08, 3.02, 3.34, white); bx(G, RE + 0.4, 5.4, -BW + 0.07, BW - 0.07, 3.1, 3.2, green); for (const x of [-1, 1]) for (const f of [1.2, 2.5, 3.8]) bx(G, f, f + 1.2, x < 0 ? -BW - 0.012 : BW, x < 0 ? -BW : BW + 0.012, 0.42, 0.98, C("#cfd4d6")); }   // 高速バス: 高い屋根と床下のトランク
   else if (LK === "deck") {   // 2 階建て: 2 階の床・手すり壁・座席・前の風よけ
     bx(G, RE, FR, -BW, BW, 3.02, 3.08, C("#6f7a80")); for (const x of [-1, 1]) { side(x, RE, FR, 3.08, 3.72, green); side(x, RE, FR, 3.72, 3.8, lime); side(x, RE + 0.1, FR - 0.1, 4.05, 4.1, grey); for (let f = RE + 0.1; f < FR; f += 1.45) side(x, f, f + 0.06, 3.8, 4.1, grey); } bx(G, RE, RE + 0.06, -BW, BW, 3.08, 3.8, green); bx(G, FR - 0.07, FR, -BW, BW, 3.08, 3.8, green);
     for (let f = -2.2; f < 6.4; f += 0.85) for (const x of [-0.9, -0.45, 0.45, 0.9]) { bx(G, f, f + 0.42, x - 0.2, x + 0.2, 3.4, 3.5, C("#2f6fb0")); bx(G, f - 0.08, f + 0.02, x - 0.2, x + 0.2, 3.45, 4.0, C("#2b639c")); } }
@@ -900,14 +905,16 @@ function buildBus(kind) {
   for (const f of [0, BL]) for (const s of [-1, 1]) { const a = new T3.Mesh(new T3.CircleGeometry(0.6, 24), new T3.MeshBasicMaterial({ color: 0x0d0f11 })); a.position.set(s * (BW + 0.006), 0.5, -f); a.rotation.y = s * Math.PI / 2; body.add(a); }
   // 窓ガラス
   const gm = new T3.MeshPhongMaterial({ color: 0x33474f, transparent: true, opacity: 0.38, shininess: 120, specular: 0x8899a0, depthWrite: false }), GL = new Geo();
-  for (const [x, a, b] of panels) side(x, a, b, 1.28, 2.42, white, GL); bx(GL, RE, RE + 0.05, -0.95, 0.95, 1.55, 2.42, white); const gl = GL.mesh(gm); gl.receiveShadow = false; body.add(gl);
+  for (const [x, a, b] of panels) side(x, a, b, 1.28, 2.42, white, GL); bx(GL, RE, RE + 0.05, -0.95, 0.95, 1.55, 2.42, white); if (LK === "king") { for (const x of [-1, 1]) side(x, RE, FR, 3.68, 4.42, white, GL); bx(GL, FR - 0.05, FR - 0.01, -BW + 0.06, BW - 0.06, 3.68, 4.42, white); } const gl = GL.mesh(gm); gl.receiveShadow = false; body.add(gl);
   const ws = new T3.Mesh(new T3.PlaneGeometry(2.3, 1.24), new T3.MeshPhongMaterial({ color: 0x9fc0cc, transparent: true, opacity: 0.16, shininess: 140, specular: 0xaabbcc, depthWrite: false })); ws.position.set(0, 1.8, -FR + 0.02); ws.rotation.y = Math.PI; body.add(ws);
   // 車内
   bx(IN, RE + 0.1, FR - 0.1, -1.19, 1.19, 0.34, 0.38, C("#6f7a80")); bx(IN, RE + 0.1, FR - 0.1, -1.19, 1.19, 2.9, 2.94, C("#e9e7df")); bx(IN, RE + 0.07, 1.4, -1.19, 1.19, 0.38, 0.6, C("#6f7a80"));
   const seat = (f, x, y, back) => { bx(IN, f, f + 0.42, x - 0.21, x + 0.21, y + 0.36, y + 0.46, C("#2f7fa0")); bx(IN, f - 0.08, f + 0.02, x - 0.21, x + 0.21, y + 0.4, y + 1.05, C("#2b7592")); bx(IN, f + 0.05, f + 0.35, x - 0.05, x + 0.05, y, y + 0.36, grey); SEATS.push([f + 0.18, x, y + 0.46]); };
   if (BT.yako) { for (const [y, l] of [[0.6, [-3.75, -2.75, -1.75, -0.75, 0.25]], [0.38, [1.65, 2.65, 3.65, 4.65]]]) for (const f of l) for (const x of [-0.93, 0, 0.93]) { seat(f, x, y); bx(IN, f + 0.42, f + 0.72, x - 0.19, x + 0.19, y + 0.2, y + 0.3, C("#1f5f7a")); bx(IN, f - 0.1, f - 0.06, x - 0.27, x + 0.27, y + 0.5, y + 1.3, C("#39405c")); }
     for (const x of [-1, 1]) for (let f = RE + 0.3; f < 5.3; f += 0.42) bx(IN, f, f + 0.4, x < 0 ? -1.17 : 1.13, x < 0 ? -1.13 : 1.17, 1.24, 2.46, C(Math.round((f - RE) / 0.42) % 2 ? "#27305e" : "#303a6e"));
-    const NL = new Geo(); for (const x of [-0.47, 0.47]) { bx(NL, RE + 0.4, 5.2, x - 0.02, x + 0.02, 2.885, 2.9, C("#5f7dff")); bx(NL, 1.45, 5.2, x - 0.015, x + 0.015, 0.385, 0.395, C("#ffb35a")); } body.add(NL.mesh(new T3.MeshBasicMaterial({ vertexColors: true }))); }
+    if (LK === "king") { for (let q = 0; q < 10; q++) for (const x of [-0.93, 0, 0.93]) { const f = -3.75 + q; seat(f, x, 3.08); bx(IN, f + 0.42, f + 0.72, x - 0.19, x + 0.19, 3.28, 3.38, C("#1f5f7a")); bx(IN, f - 0.1, f - 0.06, x - 0.27, x + 0.27, 3.58, 4.3, C("#39405c")); }
+      bx(IN, RE + 0.06, FR - 0.08, -1.18, 1.18, 4.66, 4.71, C("#dcdbe2")); for (const x of [-1, 1]) for (let f = RE + 0.3; f < 6.6; f += 0.42) bx(IN, f, f + 0.4, x < 0 ? -1.17 : 1.13, x < 0 ? -1.13 : 1.17, 3.66, 4.44, C(Math.round((f - RE) / 0.42) % 2 ? "#27305e" : "#303a6e")); }
+    const NL = new Geo(); if (LK === "king") for (const x of [-0.47, 0.47]) { bx(NL, RE + 0.3, 6.9, x - 0.02, x + 0.02, 4.645, 4.66, C("#5f7dff")); bx(NL, RE + 0.3, 6.9, x - 0.015, x + 0.015, 3.085, 3.095, C("#ffb35a")); } for (const x of [-0.47, 0.47]) { bx(NL, RE + 0.4, 5.2, x - 0.02, x + 0.02, 2.885, 2.9, C("#5f7dff")); bx(NL, 1.45, 5.2, x - 0.015, x + 0.015, 0.385, 0.395, C("#ffb35a")); } body.add(NL.mesh(new T3.MeshBasicMaterial({ vertexColors: true }))); }
   else { for (const f of [-2.55, -1.75, -0.95, -0.15, 0.65]) for (const x of [-0.95, -0.5, 0.5, 0.95]) seat(f, x, 0.6); if (RE < -4) for (const f of [-4.0, -3.3]) for (const x of [-0.95, -0.5, 0.5, 0.95]) seat(f, x, 0.6); if (BT.one) for (const f of [1.55, 2.3, 3.05, 3.8, 4.6]) for (const x of [-0.95, -0.5]) seat(f, x, 0.38); if (CH) for (const f of [2.3, 3.15, 4.0, 4.9]) seat(f, 0.5, 0.38);
   for (const f of [2.3, 3.15, 4.0, 4.9]) seat(f, 0.95, 0.38); if (!BT.one) for (const f of [3.85, 4.65]) seat(f, -0.95, 0.38); }
   if (!BT.yako) for (const [f, x] of [[1.55, -0.72], [1.55, 0.72], [3.55, -0.72], [3.6, 0.7], [5.5, -0.7], [5.5, 0.35]]) bx(IN, f - 0.018, f + 0.018, x - 0.018, x + 0.018, 0.38, 2.9, C("#f2b52a"));
@@ -1155,7 +1162,7 @@ function startRun(demo) {
   const s0 = path.stops[0]; placeBus(s0.tgt); run.s = s0.tgt; bus.kn = 0; wheel.angle = 0;
   if (demo) { const k = 2 + Math.floor(Math.random() * 3); run.idx = k; run.s = path.stops[k].tgt - 150; placeBus(run.s); bus.v = 8; for (let q = 0; q < 14; q++) seatIn(person({ inBus: true }), true); s0.sched = 0; path.stops.forEach(s => s.sched = 0); }
   spawnCars(tx.cars, [bus.x, bus.z]); applyLook();
-  if (!demo) { view = 0; setDoor(true); announce(`ご乗車ありがとうございます。このバスは、${route.dest}、行きです。`); say("ドアが閉まったら発車できます。発車は " + hms(s0.sched, true), ""); }
+  if (!demo) { view = 0; fillUp(); setDoor(true); announce(`ご乗車ありがとうございます。このバスは、${route.dest}、行きです。`); say("ドアが閉まったら発車できます。発車は " + hms(s0.sched, true), ""); }
 }
 const NEWRUN = () => ({ t: 0, idx: 0, open: false, auto: false, comfort: 70, cSeg: 0, cAcc: 0, cT: 0, cg: 0, cv: 0, cvT: 0, cLast: null, safe: 100, fare: 0, carried: 0, dist: 0, used: 0, regen: 0, log: [], cd: {}, res: [], onb: [], out: [], bT: 0, aT: 0, req: false, sig: {}, over: false, left: 0, combo: 0, fine: 0 });
 // ----- フリーモード: 先の道筋を、ウインカーで選びながら継ぎ足していく -----
@@ -1166,7 +1173,7 @@ function startFree() {
   run = Object.assign(NEWRUN(), { free: true, route: { name: "フリーモード" }, ...(cfg.start === "st" ? { a: [1, 1], b: [2, 1] } : cfg.start === "ap" ? { a: [4, 2], b: [3, 2] } : { a: [2, 1], b: [3, 1] }), c: null });
   for (const f of FS) f.n = BT.grp ? GN() : Math.round(Math.random() * 3.4 * paxK()); const f0 = FS.find(f => f.key === run.a + ">" + run.b); f0.n = Math.max(f0.n, 4);
   run.path = freePath(); const st = run.path.stops.find(q => q.fs === f0); run.s = st.tgt; bus.kn = 0; wheel.angle = 0; placeBus(run.s); freeStops(); run.idx = run.path.stops.indexOf(st);
-  JAM = null; JT = cfg.jam === "heavy" ? 6 : 40; spawnCars(TOD[cfg.tod].cars, [bus.x, bus.z]); applyLook(); view = 0; setDoor(true); announce("フリー営業を始めます。"); say("地図を押すと、行き先と待っている人が見える", ""); say(cfg.start === "hw" ? "このまま直進で高速道路。ウインカーで曲がれる" : "ウインカーで、次の交差点の曲がる向きを決める", "");
+  JAM = null; JT = cfg.jam === "heavy" ? 6 : 40; spawnCars(TOD[cfg.tod].cars, [bus.x, bus.z]); applyLook(); view = 0; fillUp(); setDoor(true); announce("フリー営業を始めます。"); say("地図を押すと、行き先と待っている人が見える", ""); say(cfg.start === "hw" ? "このまま直進で高速道路。ウインカーで曲がれる" : "ウインカーで、次の交差点の曲がる向きを決める", "");
 }
 const straight = (a, b) => [2 * b[0] - a[0], 2 * b[1] - a[1]], turnTo = (a, b, k) => { const dx = b[0] - a[0], dz = b[1] - a[1]; return k < 0 ? [b[0] + dz, b[1] - dx] : [b[0] - dz, b[1] + dx]; };
 const exits = (a, b) => [straight(a, b), turnTo(a, b, -1), turnTo(a, b, 1)].filter(q => nodeAt(...q));
@@ -1234,7 +1241,7 @@ function seatIn(p, now) {   // 乗ったお客さんの席を決める。席が�
   run.onb.push(p);
   let f, x, y;
   if (p.seat >= 0) { [f, x, y] = SEATS[p.seat]; y -= 0.46; } else { const k = run.onb.filter(q => q.seat < 0).length; f = 2.0 + (k * 0.62) % 3.6; x = [-0.28, 0.22, -0.6][k % 3]; y = 0.38; }
-  p.goal = { f, x, y }; p.wp = BT.taxi ? [[f, x, y]] : BT.small ? [[DM, 0.12, 0.6], [f, 0.12, 0.6], [f, x, 0.6]] : BT.yako ? [[5.6, -0.47, 0.38], [f, x > 0 ? 0.47 : -0.47, y], [f, x, y]] : [[2.7, -0.25, 0.38], [f, x < 0 ? -0.12 : 0.12, y], [f, x, y]];
+  p.goal = { f, x, y }; p.wp = BT.taxi ? [[f, x, y]] : BT.small ? [[DM, 0.12, 0.6], [f, 0.12, 0.6], [f, x, 0.6]] : BT.yako ? [[5.6, -0.47, 0.38], ...(y > 2 ? [[4.9, -0.47, 1.6], [4.2, -0.47, 3.08]] : []), [f, x > 0 ? 0.47 : -0.47, y], [f, x, y]] : [[2.7, -0.25, 0.38], [f, x < 0 ? -0.12 : 0.12, y], [f, x, y]];
   if (now) { p.x = x; p.z = -f; p.y = y; p.wp = []; p.sit = p.seat >= 0; if (p.sit) p.y = y + 0.06; } else { p.x = -BW + 0.3; p.z = -DM; p.y = BT.taxi ? 0.1 : BT.small ? 0.6 : 0.38; p.sit = false; p.hide = !!BT.taxi; }
 }
 function stepInside(dt) {
@@ -1259,7 +1266,7 @@ function stepStops(dt) {
   if (run.open && bus.door > 0.9 && run.at === run.idx) {
     // 降りる人: 前ドアから (運賃を払う)
     const q = run.onb.filter(p => offHere(p) && !p.exit), qk = BT.grp ? 2.4 : 1.3, k = (1 - 0.3 * bus.kn) * (1 - 0.15 * up("door")) / qk;
-    run.aT -= dt; if (q.length && run.aT <= 0) { const p = q.sort((a, b) => b.z * -1 - a.z * -1)[0]; p.exit = true; p.sit = false; const y = p.y > 0.55 ? 0.6 : 0.38; if (!BT.taxi) p.y = y; else p.hide = true; p.wp = BT.taxi ? [[DF, -0.3, p.y]] : BT.small ? [[-p.z, 0.12, 0.6], [DF, 0.12, 0.6], [DF, -0.4, 0.6]] : [[-p.z, 0, y], [5.9, 0, 0.38], [DF, -0.35, 0.38]]; run.aT = (p.old ? 2.2 : 1.1) * k; }
+    run.aT -= dt; if (q.length && run.aT <= 0) { const p = q.sort((a, b) => b.z * -1 - a.z * -1)[0]; p.exit = true; p.sit = false; const y = p.y > 2.5 ? 3.08 : p.y > 0.55 ? 0.6 : 0.38; if (!BT.taxi) p.y = y; else p.hide = true; p.wp = BT.taxi ? [[DF, -0.3, p.y]] : BT.small ? [[-p.z, 0.12, 0.6], [DF, 0.12, 0.6], [DF, -0.4, 0.6]] : y > 2 ? [[-p.z, -0.47, y], [4.2, -0.47, y], [4.9, -0.47, 1.6], [5.6, -0.47, 0.38], [DF, -0.35, 0.38]] : [[-p.z, 0, y], [5.9, 0, 0.38], [DF, -0.35, 0.38]]; run.aT = (p.old ? 2.2 : 1.1) * k; }
     for (const p of run.onb.slice()) if (p.exit && !p.wp.length) { run.onb.splice(run.onb.indexOf(p), 1); run.carried++; { const v = fareOf(p); if (v) earn(v, BT.taxi ? "運賃" : ""); } if (!run.demo) { ST.pax++; rec("pax", 1); } blip(); const [x, z] = local(DF, -BW + 0.1); Object.assign(p, { hide: false, inBus: false, x, z, y: 0.15, seat: -1, exit: false, away: 1 }); const [ax, az] = local(DF + 0.6, -BW - 1.15), o = 9 + Math.random() * 14, dn = Math.random() < 0.6 ? 1 : -1; p.route = [[ax, az], [ax + st.d[0] * o * dn, az + st.d[1] * o * dn]]; }
     // 列は、前が空いたらつめる
     if (!BT.taxi) st.wait.forEach((p, i) => { if (!p.go) { const [x, z] = spotW(st, Math.max(i - 1, 0)); if (Math.hypot(p.x - x, p.z - z) > 0.1) walkTo(p, x, z, dt); } });
@@ -1630,7 +1637,7 @@ function updateCam(dt, snap) {
     if (v === 0) { const E = BT.eye || [0.6, 2.08, 5.95]; cam.position.set(E[0], E[1], -E[2]); cam.rotation.set(port ? -0.09 : BT.taxi ? -0.15 : BT.small ? -0.2 : -0.24, 0.12 - look, 0, "YXZ"); cam.fov = port ? 84 : BT.taxi ? 66 : 62; } else { const E = BT.cab || [0.12, 2.12, -2.35]; cam.position.set(E[0], E[1], -E[2]); cam.rotation.set(-0.16, 0, 0, "YXZ"); cam.fov = port ? 82 : 62; }
   } else {
     if (cam.parent) { scene.attach(cam); cam.removeFromParent(); snap = true; } cam.rotation.order = "XYZ"; cam.fov = port ? 66 : 50;
-    const z = BT.sc || 1; if (v === 1) { P(-13.5 * z, 0.4, 6.1 * (0.3 + 0.7 * z), eye); P(9, 0, 1.4, aim); } else if (v === 3) { P(-6.5 * z, -3.6 * (0.3 + 0.7 * z), 3.0 * (0.35 + 0.65 * z), eye); P(6 * z, -0.8, 0.9, aim); }
+    const z = BT.sc || 1; if (v === 1) { const hi = /deck|king/.test(BT.look) ? 1 : 0; P(-13.5 * z - 2.5 * hi, 0.4, 6.1 * (0.3 + 0.7 * z) + 2.2 * hi, eye); P(9, 0, 1.4, aim); } else if (v === 3) { P(-6.5 * z, -3.6 * (0.3 + 0.7 * z), 3.0 * (0.35 + 0.65 * z), eye); P(6 * z, -0.8, 0.9, aim); }
     else { const q = Math.floor(camT / 11) % 3, a = camT * 0.09; if (q === 0) { P(17 + Math.sin(a) * 2, 5.5, 2.4, eye); P(2, -1.2, 1.7, aim); } else if (q === 1) { P(-14, 3.5, 7.5, eye); P(10, 0, 1.5, aim); } else { P(8, 11, 4.4, eye); P(1.5, -1, 1.5, aim); } if (q !== camT.q) { snap = true; updateCam.q !== q && (updateCam.q = q, cp.copy(eye), ct.copy(aim)); } }
     const kk = snap && v !== 9 ? 1 : v === 9 ? clamp(dt * 4, 0, 1) : k; cp.lerp(eye, kk); ct.lerp(aim, v === 1 ? clamp(kk * 1.6, 0, 1) : kk); cam.position.copy(cp); cam.up.set(0, 1, 0); cam.lookAt(ct);
   }
@@ -1719,7 +1726,7 @@ function hud() {
   { const r = L.next, p = L.port, x = r.x + u * 1.6, d = st.tgt - run.s, last = isLast(); glass(r.x, r.y, r.w, r.h, u * 1.6); const here = run.at === run.idx;
     txt(here ? (last ? "終点" : "停車中") : last ? "次は終点" : "次は", x, r.y + u * 2.3, u * 2, "#bfe0d2", "left", 600); txt(st.name, x, r.y + u * 5.6, u * 3.6, "#fff", "left", 800, r.w - u * 3);
     if (BT.taxi && run.onb.length) { const p0 = run.onb[0], q = destStop(p0); g.save(); rr(r.x, r.y, r.w, r.h, u * 1.6); g.clip(); g.fillStyle = "#0d211b"; g.fillRect(r.x, r.y, r.w, u * 7.8); g.restore(); txt(p0.tour ? `ツアー ${p0.leg}/${p0.legs} 行き先` : SHU && BT.tour ? CO.name + " 行き先" : "賃走 行き先", x, r.y + u * 2.3, u * 2, Y, "left", 700); txt(p0.to, x, r.y + u * 5.6, u * 3.6, "#fff", "left", 800, r.w - u * 3); const e = q ? q.tgt - run.s : null; txt(e === null ? "地図の赤い印へ" : e < -0.5 ? `${Math.round(-e)} m 行き過ぎ` : e < 30 ? `あと ${Math.max(e, 0).toFixed(1)} m` : `あと ${Math.round(e / 10) * 10} m`, x, r.y + u * 9.6, u * 2.4, "#fff", "left"); txt((BT.tour ? "料金 " : "メーター ") + yen(meter(p0)), r.x + r.w - u * 1.4, r.y + u * 9.6, u * 2, Y, "right", 700); txt("売上 " + yen(run.fare), x, r.y + u * (p ? 13.4 : 12.4), u * 2.1, "#8ff0c4", "left", 700); txt("所持金 " + yen(ST.yen), r.x + r.w - u * 1.4, r.y + u * (p ? 13.4 : 12.4), u * 1.8, "#d5e8df", "right", 600); }
-    else if (run.free) { const n = run.onb.filter(offHere).length; txt(here ? (run.done ? "ドアを閉めて発車" : "乗り降り中") : d < -0.5 ? `${Math.round(-d)} m 行き過ぎ` : d < 30 ? `あと ${Math.max(d, 0).toFixed(1)} m` : `あと ${Math.round(d / 10) * 10} m`, x, r.y + u * 9.6, u * 2.4, d < 30 || here ? Y : "#fff", "left"); txt(`降りる ${n}人  待つ ${st.wait.length}人`, r.x + r.w - u * 1.4, r.y + u * 9.6, u * 1.85, n ? "#ff9c86" : "#d5e8df", "right", 700); txt("売上 " + yen(run.fare), x, r.y + u * (p ? 13.4 : 12.4), u * 2.1, "#8ff0c4", "left", 700); txt("所持金 " + yen(ST.yen), r.x + r.w - u * 1.4, r.y + u * (p ? 13.4 : 12.4), u * 1.8, "#d5e8df", "right", 600); }
+    else if (run.free) { const n = run.onb.filter(offHere).length; txt(here ? (run.done ? "発車できる" : "乗り降り中") : d < -0.5 ? `${Math.round(-d)} m 行き過ぎ` : d < 30 ? `あと ${Math.max(d, 0).toFixed(1)} m` : `あと ${Math.round(d / 10) * 10} m`, x, r.y + u * 9.6, u * 2.4, d < 30 || here ? Y : "#fff", "left"); txt(`降りる ${n}人  待つ ${st.wait.length}人`, r.x + r.w - u * 1.4, r.y + u * 9.6, u * 1.85, n ? "#ff9c86" : "#d5e8df", "right", 700); txt("売上 " + yen(run.fare), x, r.y + u * (p ? 13.4 : 12.4), u * 2.1, "#8ff0c4", "left", 700); txt("所持金 " + yen(ST.yen), r.x + r.w - u * 1.4, r.y + u * (p ? 13.4 : 12.4), u * 1.8, "#d5e8df", "right", 600); }
     else { const dt = clock() - st.sched, lt = dt > 0 ? `+${Math.floor(dt / 60)}:${String(Math.floor(dt % 60)).padStart(2, "0")}` : `−${Math.floor(-dt / 60)}:${String(Math.floor(-dt % 60)).padStart(2, "0")}`;
     const y2 = r.y + u * 9.6, y3 = r.y + u * (p ? 13 : 12.4); txt(here ? "発車 " + hms(st.sched, true) : d < -0.5 ? `${Math.round(-d)} m 行き過ぎ` : d < 30 ? `あと ${Math.max(d, 0).toFixed(1)} m` : `あと ${Math.round(d / 10) * 10} m`, x, y2, u * 2.7, d < 30 || here ? Y : "#fff", "left", 700);
     txt("時刻表 " + hms(st.sched, true) + "  現在 " + hms(clock(), true), x, y3, u * 1.75, "#d5e8df", "left", 500, r.w - u * 11); txt(lt, r.x + r.w - u * 1.4, y3, u * 2.1, dt > 60 ? "#ff8a70" : dt > 0 ? Y : "#8ff0c4", "right", 700);
