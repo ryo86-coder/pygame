@@ -3,7 +3,7 @@
 // ドライビングシミュレーター (index.html) の ISUZU ERGA のデータ (data.json) とエンジン音・効果音 (snd/)、
 // タッチ操作 (ハンドル・縦バーのペダル) を使い、街を three.js の 3D で作ったもの。
 // 座標: x = 東, z = 南, 向き th = 北から時計回り。進行方向 = (sin th, -cos th)。道は左側通行。
-const VER = "2026-12-31e";
+const VER = "2026-12-31f";
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, lerp = (a, b, t) => a + (b - a) * t;
 const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -1174,7 +1174,7 @@ function freePath() {
   const nodes = [run.a, run.b]; if (!run.c) { const e = exits(run.a, run.b); run.c = goal() ? nextNode(run.a, run.b) : run.auto ? e[Math.floor(Math.random() * e.length)] : e[0]; } nodes.push(run.c);
   while (nodes.length < 6) nodes.push(nextNode(nodes[nodes.length - 2], nodes[nodes.length - 1]));
   const list = []; for (let e = 0; e < 5; e++) { const f = FS.find(q => q.key === nodes[e] + ">" + nodes[e + 1]); if (f) list.push({ e, t: f.t, name: f.name, yomi: f.yomi, f }); }
-  const p = buildPath(nodes, false, list); p.stops.forEach((q, i) => { q.fs = list[i].f; q.tgt = q.s - DF; q.wait = q.fs.wait; }); p.stops.sort((x, y) => x.s - y.s); return p;
+  const p = buildPath(nodes, false, list); p.stops.forEach((q, i) => { q.fs = list[i].f; q.tgt = q.s - DF; q.wait = q.fs.wait; }); p.stops = p.stops.filter((q, i) => p.stops.findIndex(o => o.fs === q.fs) === i).sort((x, y) => x.s - y.s); return p;   // 街区を一周する道筋で、同じ停留所が 2 回入らないように
 }
 function freeStops() {   // これから通る停留所にだけ、待っている人を立たせる
   const on = run.path.stops.map(q => q.fs);
@@ -1185,16 +1185,17 @@ function rebuild() {
   if (SHU) return;
   const cur = run.path.stops[run.idx], fs = cur && cur.fs, at = run.at === run.idx, old = cur && cur.r; run.path = freePath(); let bd = 1e9; const D = (p, q) => Math.hypot(X[p[0]] - X[q[0]], Z[p[1]] - Z[q[1]]), far = D(run.a, run.b) + D(run.b, run.c) + 20;   // 街区を一周して同じ道に戻る道筋では、手前のほうを使う
   run.path.pts.forEach(([x, z], k) => { if (k * STEP > far) return; const d = (x - bus.x) ** 2 + (z - bus.z) ** 2 + (Math.cos(run.path.th[k] - bus.th) < 0 ? 400 : 0); if (d < bd) { bd = d; run.s = k * STEP; } }); freeStops();
-  let i = run.path.stops.findIndex(q => q.fs === fs); if (i < 0 || !(at || run.path.stops[i].tgt > run.s - 13)) { i = run.path.stops.findIndex(q => q.tgt > run.s - 4); run.at = -1; run.req = false; run.done = false; } else { run.at = at ? i : -1; run.path.stops[i].r = old; } run.idx = i;
+  let i = run.path.stops.findIndex(q => q.fs === fs); if (i < 0 || !(at || run.path.stops[i].tgt > run.s - passM(run.path.stops[i]))) { i = run.path.stops.findIndex(q => q.tgt > run.s - 4); run.at = -1; run.req = false; run.done = false; } else { run.at = at ? i : -1; run.path.stops[i].r = old; } run.idx = i;
 }
 function choose(k) {   // ウインカーを押した: 次の交差点の行き先を変える
   if (!run.free) return; const [sg, d] = nextSig(run.path, run.s + FR); if (!sg || sg.i !== run.b[0] || sg.j !== run.b[1] || d < 6) return;
   const q = k ? turnTo(run.a, run.b, k) : nextNode(run.a, run.b); if (!nodeAt(...q)) return say(k < 0 ? "この先、左へは曲がれない" : "この先、右へは曲がれない", ""); if (String(q) !== String(run.c)) { run.c = q; rebuild(); }
 }
+const b_rev = () => bus.rev && !run.auto;
 function stepFree(dt) {
   // 交差点を抜けたら道筋を 1 つ進める
   const [bi, bj] = run.b, c = run.c, d = [Math.sign(c[0] - bi), Math.sign(c[1] - bj)], f = (bus.x - X[bi]) * d[0] + (bus.z - Z[bj]) * d[1], al = Math.sin(bus.th) * d[0] - Math.cos(bus.th) * d[1];
-  if (!run.open && al > 0.8 && f > (isCorner(bi, bj) ? cornerR(bi) + 4 : 32) && run.offR < 5) { run.a = run.b; run.b = c; run.c = null; rebuild(); }
+  if (!run.open && !overBy() && !b_rev() && al > 0.8 && f > (isCorner(bi, bj) ? cornerR(bi) + 4 : 32) && run.offR < 5) { run.a = run.b; run.b = c; run.c = null; rebuild(); }
   // 道筋と違う方へ走ったら、いまいる道から作り直す
   run.chk = (run.chk || 0) - dt; if (run.chk <= 0 && !run.open) { run.chk = 0.4; const k = pathAt(run.path, run.s); if (run.offR > 5 || Math.cos(run.path.th[k] - bus.th) < -0.3) { const e = whereAmI(); if (e && e[0] + ">" + e[1] !== run.a + ">" + run.b) { const turned = String(e[0]) === String(run.b) && String(e[1]) !== String(straight(run.a, run.b)); if (turned && ding("nosig", 5)) lose("safe", 4, "合図 (ウインカー) を忘れた", 2); run.a = e[0]; run.b = e[1]; run.c = null; bus.ind = 0; rebuild(); } } }
   // 時間がたつと、あちこちの停留所に人が増える
@@ -1276,12 +1277,13 @@ function stepStops(dt) {
     st.r.time = ts; st.r.late = late; run.res.push(st.r);
     if (st.wait.length) { if (run.onb.length < CAP) lose("safe", 8, "乗るお客さんを置いてきた", 1); else say("満員。待っている人は次のバスへ", ""); st.wait = []; } for (const p of run.onb) if (p.dest <= run.idx) { p.dest = run.idx + 1; if (!run.cd.left) lose("safe", 8, "降りるお客さんを乗せたまま発車", 1); }
     nextStop();
-  } else if (run.at !== run.idx && run.s > st.tgt + 13 && !last) {
+  } else if (run.at !== run.idx && run.s > st.tgt + passM(st) && !last) {
     if (run.free) { if (run.onb.some(offHere)) { run.combo = 0; lose("safe", 4, st.name + "で降りる人がいたのに通過", 1); } return nextStop(); }
     const need = st.wait.length || run.onb.some(p => p.dest === run.idx);
     if (need) { lose("safe", 6, st.name + "を通過してしまった", 1); run.res.push({ name: st.name, pos: 0, time: 0, miss: true }); for (const p of run.onb) if (p.dest === run.idx) p.dest++; st.wait = []; } else say(st.name + "は乗り降りなし。通過", "");
     nextStop();
   }
+  { const o = overBy(); if (o && !run.auto && !run.demo && !run.open) { if (o > 7 && !bus.rev && Math.abs(bus.v) < 0.2 && ding("ovr", 12)) say("行き過ぎ。後退で乗り場まで戻れる", ""); } if (bus.rev && run.at !== run.idx && Math.abs(run.s - st.tgt) < 1.6 && bus.v < -0.3 && ding("bkok", 6)) say("ここで止まる", "good"); }
   // 車内放送と降車ボタン
   const s1 = run.path.stops[run.idx], prev = run.path.stops[run.idx - 1] || (run.free ? { tgt: s1 ? s1.tgt - 260 : 0 } : null);
   if (s1 && prev && run.at !== run.idx) {
@@ -1308,6 +1310,17 @@ function navNext(a, b, name) {
 }
 function goal() { if (!run.onb || !run.onb.length) return null; if (BT.taxi) return run.onb[0].to; if (!run.auto) return null; const n = {}; for (const p of run.onb) n[p.to] = (n[p.to] || 0) + 1; return Object.keys(n).sort((a, b) => n[b] - n[a])[0]; }
 const nextNode = (a, b) => { const t = goal(); return (t && navNext(a, b, t)) || exits(a, b)[0]; };
+// 行き過ぎても、用のある乗り場なら 120 m まではバックで戻れる (次の乗り場が近いときは、その半分まで)
+function passM(st) { if (run.auto || run.demo || !wantStop(st)) return 13; const n = run.path.stops[run.path.stops.indexOf(st) + 1]; return clamp(n ? (n.tgt - st.tgt) / 2 : 120, 13, 120); }
+function overBy() { const st = run && !run.over && run.path.stops[run.idx]; if (!st || run.at === run.idx) return 0; const d = run.s - st.tgt; return d > 1.5 && d < (isLast() ? 200 : passM(st)) && (wantStop(st) || isLast()) ? d : 0; }
+function revSteer(dt) {   // バックのとき、ハンドルにさわらなければ、来た道をなぞって戻る
+  const p = run.path, k = pathAt(p, Math.max(0, run.s - 6.5)), dx = p.pts[k][0] - bus.x, dz = p.pts[k][1] - bus.z, s = Math.sin(bus.th), c = Math.cos(bus.th), f = dx * s - dz * c, r = dx * c + dz * s;
+  const tg = clamp(Math.atan2(2 * BL * r, f * f + r * r) / steerMax(bus.v) * WMAX, -WMAX, WMAX); wheel.angle += clamp(tg - wheel.angle, -420 * dt, 420 * dt);
+}
+function pushBack(dt) {   // バックしている間、後ろの車は間をあけて下がる
+  const s = Math.sin(bus.th), c = Math.cos(bus.th), L = []; for (const q of cars) { const dx = q.x - bus.x, dz = q.z - bus.z, f = dx * s - dz * c, r = dx * c + dz * s; if (f < RE + 1 && f > -170 && Math.abs(r) < 2.6 && Math.cos(q.th - bus.th) > 0.8) L.push([f, q]); }
+  L.sort((a, b) => b[0] - a[0]); let lim = RE - 6; for (const [f, q] of L) { if (f > lim) { q.s = (q.s - Math.min(f - lim, 7 * dt) + q.p.len) % q.p.len; q.v = 0; } lim = Math.min(f, lim) - 6.5; }
+}
 function nextStop() { const q = run.path.stops[run.idx]; if (q && q.fs) q.fs.ann = false; run.idx++; if (run.free) run.at = -1; run.req = false; run.done = false; }
 function setDoor(o) {
   if (!run || run.over) return;
@@ -1316,7 +1329,7 @@ function setDoor(o) {
     if (Math.abs(bus.v) > 0.15) return say("止まってからドアを開ける", "bad");
     if (run.at !== run.idx) {
       const [fx, fz] = local(BL, -BW), gap = roadDist(fx, fz);
-      if (Math.abs(off) > 7) return say(off < 0 ? `停留所まであと ${Math.round(-off)} m` : `${Math.round(off)} m 行き過ぎ`, "bad");
+      if (Math.abs(off) > 7) return say(off < 0 ? `停留所まであと ${Math.round(-off)} m` : `${Math.round(off)} m 行き過ぎ。「D 前進」を押して後退にすると戻れる`, "bad");
       if (gap > 2.2) return say("歩道から離れすぎ", "bad");
       const pos = clamp(50 * (1 - (Math.abs(off) - 0.7) / 5.3), 0, 50), g2 = clamp(20 * (1 - (Math.max(gap, 0) - 0.6) / 1.1), 0, 20);
       st.r = { name: st.name, pos: pos + g2, off, gap, time: 30, late: clock() - st.sched }; run.at = run.idx;
@@ -1327,7 +1340,7 @@ function setDoor(o) {
     }
     if (BT.tour && run.onb.length && run.onb.every(offHere) && run.onb[0].tour && run.onb[0].tour.length > 1) tourStop();
     run.grp = !BT.taxi ? 99 : run.onb.every(offHere) ? 1 + Math.floor(Math.random() * 3) : 0; if (run.free) for (const p of run.onb) if (!BT.taxi && run.t - p.t0 > (SHU ? 1500 : 480)) p.give = true;
-    run.open = true; run.bT = 0.3; run.aT = 0.2; if ((cfg.mode === "easy" || run.auto) && !BT.small) bus.knOn = true; airFx(0.5); doorFx(true);
+    bus.rev = false; run.open = true; run.bT = 0.3; run.aT = 0.2; if ((cfg.mode === "easy" || run.auto) && !BT.small) bus.knOn = true; airFx(0.5); doorFx(true);
   } else { if (run.open) { run.open = false; bus.knOn = false; airFx(0.35); doorFx(false); } }
 }
 function settle() {   // 燃料代と走行距離を記録する
@@ -1423,7 +1436,9 @@ function physics(dt) {
   if (keys.w || keys.arrowup) { input.thr = Math.min(1, input.thr + dt * 1.1); keys.t = 1; } else if (keys.t) { input.thr = 0; keys.t = 0; }
   if (keys.s || keys.arrowdown) { input.brk = Math.min(0.85, input.brk + dt * 0.6); keys.b = 1; } else if (keys.b) { input.brk = Math.max(0, input.brk - dt * 2.5); if (!input.brk) keys.b = 0; }
   if (run.auto) { autoPedal(); autoDoors(); }
+  if (b.rev) { run.bk = run.t; pushBack(dt); }
   if (easy && !b.rev) { autoSteer(dt); autoInd(); }
+  else if (b.rev && wheel.pid === null && !(keys.arrowleft || keys.a || keys.arrowright || keys.d) && run.offR < 8 && Math.cos(run.path.th[pathAt(run.path, run.s)] - b.th) > 0.7) revSteer(dt);
   else { const L = keys.arrowleft || keys.a, R = keys.arrowright || keys.d; if (L || R) wheel.angle = clamp(wheel.angle + (R ? 1 : -1) * 170 * dt, -WMAX, WMAX); else if (wheel.pid === null) wheel.angle *= Math.exp(-dt * Math.min(Math.abs(b.v), 6) * 0.5); }
   const locked = run.open || b.door > 0.03 || b.kn > 0.1 || run.over;   // ドアが開いている間は動かない (インターロック)
   if (locked && input.thr > 0.3 && Math.abs(b.v) < 0.1 && !run.auto && ding("lock", 4)) say(run.open ? "ドアを閉めてから発車" : "車高を戻しています", "");
@@ -1459,7 +1474,7 @@ function physics(dt) {
   b.v += (F * sgn - drag) / (m * 1.05) * dt - 9.81 * b.sl * dt; if (b.sl && Math.abs(v0) < 0.2 && b.v * sgn < 0) b.v = 0;   // 坂: 登りは重く、下りは押される。止まっているときは、ずり下がらない
   const dv = (Fb + eb) / m * dt; b.v = Math.abs(b.v) <= dv ? (b.thr > 0.05 && Fb < 200 ? b.v : 0) : b.v - Math.sign(b.v) * dv;
   if (b.brk < 0.02 && b.thr < 0.02 && Math.abs(b.v) < 0.12) b.v = 0;
-  if (b.rev) b.v = clamp(b.v, -2.2, 3);
+  if (b.rev) b.v = clamp(b.v, -4.2, 3);
   const ax = (b.v - v0) / dt;
   if (v0 > 0.02 && b.v === 0 && !run.over) { if (b.fx < -2.6) lose("comfort", 1, "止まり際にカックン", 3); else if (b.fx > -1.5 && run.onb.length && ding("softC", 8)) comf(2, "なめらかな停車"); if (b.fx > -1.5 && run.at !== run.idx && Math.abs(run.s - (run.path.stops[run.idx] || { tgt: 1e9 }).tgt) < 2 && ding("soft", 8)) say("なめらかな停車", "good"); b.sway = b.fx; airFx(0.16); if (cfg.bus === "fc" && ding("purge", 12)) airFx(0.3, 1500); }
   // 曲がる (低速なので前輪の向きに素直に進む。速すぎると外へふくらむ)
@@ -1500,7 +1515,7 @@ function ride(dt, av) {   // 乗り心地と運転の採点
   const i = pathAt(p, bs), th = p.th[i], u = (b.x - p.pts[i][0]) * Math.sin(th) - (b.z - p.pts[i][1]) * Math.cos(th); run.s = clamp(i * STEP + clamp(u, -1, 1), 0, p.len - 1); run.offR = Math.sqrt(bd);
   if (!run.free && run.offR > 14 && ding("off", 8)) say("経路から外れた。「復帰」で戻れる", "bad");
   const f0 = s0 + FR, f1 = run.s + FR;
-  for (const q of p.gates) if (f0 < q && f1 >= q && run.offR < 6) { tone(1760, 0, 0.09, 0.15); tone(2350, 0.1, 0.16, 0.15); const t = run.free ? (BT.taxi ? 320 : BT.small ? 420 : 620) : 0; if (av * 3.6 > 36) lose("safe", 4, "料金所は 20 km/h 以下", 4); if (t && !run.demo) { run.toll = (run.toll || 0) + t; rec("cost", t); ST.yen = Math.max(0, ST.yen - t); say("高速料金 −" + yen(t), ""); } }
+  for (const q of p.gates) if (f0 < q && f1 >= q && run.offR < 6) { tone(1760, 0, 0.09, 0.15); tone(2350, 0.1, 0.16, 0.15); const t = run.free ? (BT.taxi ? 320 : BT.small ? 420 : 620) : 0; if (av * 3.6 > 36) lose("safe", 4, "料金所は 20 km/h 以下", 4); if (t && !run.demo && !(run.bk > (run.tlT || 1e9) && run.t - run.tlT < 180)) { run.tlT = run.t; run.toll = (run.toll || 0) + t; rec("cost", t); ST.yen = Math.max(0, ST.yen - t); say("高速料金 −" + yen(t), ""); } }
   for (const q of p.sigs) {
     if (f0 < q.s && f1 >= q.s && run.offR < 6) { const s = sig(q.i, q.j, q.axis); if (s === "r" || (s === "a" && q.turn !== 1)) lose("safe", 20, "信号無視", 2); }
     if (f0 < q.s + 4 && f1 >= q.s + 4 && q.turn && bus.ind !== q.turn && run.offR < 6) lose("safe", 4, "合図 (ウインカー) を忘れた", 2);
@@ -1736,7 +1751,7 @@ function hud() {
   btn("il", "◀", b.ind < 0 && blink() ? "rgba(255,160,20,.95)" : null, 3); btn("ir", "▶", b.ind > 0 && blink() ? "rgba(255,160,20,.95)" : null, 3);
   const early = run.done && clock() < st.sched - 2, dn = run.open ? (run.done && !early ? "rgba(216,50,42,.95)" : "rgba(160,60,50,.85)") : Math.abs(b.v) < 0.1 && run.at !== run.idx && Math.abs(run.s - st.tgt) < 7 ? "rgba(28,150,95,.95)" : null;
   { const r = L.door; glass(r.x, r.y, r.w, r.h, u * 1.6, dn); txt("ドア", r.x + r.w / 2, r.y + r.h * 0.38, u * 2.9); txt(run.open ? "閉める" : "開ける", r.x + r.w / 2, r.y + r.h * 0.7, u * 2, "#fff", "center", 600); }
-  if (L.kneel) btn("kneel", "ニーリング", b.knOn, 1.7); btn("gear", b.rev ? "R 後退" : "D 前進", b.rev ? "rgba(216,50,42,.9)" : null, 2);
+  if (L.kneel) btn("kneel", "ニーリング", b.knOn, 1.7); btn("gear", b.rev ? "R 後退" : overBy() && Math.abs(b.v) < 0.3 ? "後退で戻る" : "D 前進", b.rev ? "rgba(216,50,42,.9)" : !run.open && overBy() > 3 && Math.abs(b.v) < 0.3 && blink(), b.rev || !overBy() ? 2 : 1.7);
   for (const [k, v, col, t] of [["acc", input.thr, "#35c98a", "アクセル"], ["brk", input.brk, "#ff6a4a", "ブレーキ"]]) { const r = L[k], h = r.h * v; g.save(); g.globalAlpha = run.auto ? 0.5 : 1; glass(r.x, r.y, r.w, r.h, u * 1.6); g.save(); rr(r.x, r.y, r.w, r.h, u * 1.6); g.clip(); g.fillStyle = col; g.fillRect(r.x, r.y + r.h - h, r.w, h); g.restore(); txt(t, r.x + r.w / 2, r.y + r.h - u * 2, u * 1.65, "#fff"); g.restore(); }
   if (run.big) return bigMap(L);
   // お知らせ
@@ -1760,7 +1775,7 @@ const act = {
   menu: () => setState("pause"), view: () => { view = (view + 1) % 4; }, rec: recover, door: () => setDoor(!run.open), il: () => { bus.ind = bus.ind < 0 ? 0 : -1; choose(bus.ind); }, ir: () => { bus.ind = bus.ind > 0 ? 0 : 1; choose(bus.ind); },
   auto: () => { run.auto = !run.auto; input.thr = input.brk = 0; if (run.auto) bus.rev = false; say(run.auto ? "自動運転: お手本を見る" : "手動運転", ""); }, kneel: () => { if (BT.small) return; if (!run.open) return say("ニーリングはドアを開けている間だけ", ""); bus.knOn = !bus.knOn; airFx(0.4, 1800); },
   blip: blipNow, up: () => shift(1), dn: () => shift(-1), map: () => { run.big = !run.big; },
-  gear: () => { if (Math.abs(bus.v) > 0.2) return say("止まってから切り替える", "bad"); bus.rev = !bus.rev; },
+  gear: () => { if (Math.abs(bus.v) > 0.2) return say("止まってから切り替える", "bad"); bus.rev = !bus.rev; if (bus.rev) { bus.ind = 0; const d = overBy(); say(d ? `後退。アクセルで ${Math.round(d)} m 戻る` : "後退。アクセルで下がる", ""); } else wheel.angle = 0; },
 };
 HUD.addEventListener("pointerdown", e => {
   e.preventDefault(); if (state !== "run") return; if (au.ctx && au.ctx.state !== "running") au.ctx.resume(); const p = pos(e), L = layout();
